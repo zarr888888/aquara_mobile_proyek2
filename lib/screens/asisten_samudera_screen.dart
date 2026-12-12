@@ -18,6 +18,7 @@ class AsistenSamuderaScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SessionBoundary(
     api: api,
+    private: id != null,
     builder: (_) => _AsistenContent(api: api ?? ApiService(), id: id),
   );
 }
@@ -32,6 +33,14 @@ class _AsistenContent extends StatefulWidget {
 
 class _AsistenState extends State<_AsistenContent>
     with SessionOwnedState<_AsistenContent> {
+  static const _quickQuestions = [
+    'Apa saja fitur SAMUDERA?',
+    'Gombyang bisa bantu apa?',
+    'Cara cek cuaca maritim?',
+    'Cara mencari TPI?',
+    'Cara konsultasi dengan Dinas?',
+  ];
+
   @override
   SessionService get stateSession => widget.api.session;
   final _draft = TextEditingController();
@@ -43,7 +52,13 @@ class _AsistenState extends State<_AsistenContent>
   bool _loading = false, _sending = false, _loaded = false, _opening = false;
   bool _uncertain = false;
   int _generation = 0;
+  bool get _visitor => !stateSession.hasSession;
   int get _wait => widget.api.asistenGate.seconds(widget.api.asistenNow());
+  bool get _canSend =>
+      sessionActive &&
+      !_sending &&
+      _wait == 0 &&
+      !widget.api.asistenGate.sending;
 
   @override
   void initState() {
@@ -55,7 +70,7 @@ class _AsistenState extends State<_AsistenContent>
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (sessionActive) setState(() {});
     });
-    if (_wait == 0) _load();
+    if (!_visitor && _wait == 0) _load();
   }
 
   void _clear() {
@@ -69,10 +84,11 @@ class _AsistenState extends State<_AsistenContent>
   }
 
   bool _valid(SessionSnapshot owner, int generation) =>
-      sessionActive && stateSession.owns(owner) && generation == _generation;
+      sessionActive && stateSession.matches(owner) && generation == _generation;
 
   Future<void> _load({bool more = false}) async {
     if (!sessionActive ||
+        _visitor ||
         _wait > 0 ||
         _sending ||
         (more && (_loading || !(_page?.hasNext ?? false)))) {
@@ -118,14 +134,9 @@ class _AsistenState extends State<_AsistenContent>
     }
   }
 
-  Future<void> _send() async {
-    if (!sessionActive ||
-        _sending ||
-        _wait > 0 ||
-        widget.api.asistenGate.sending) {
-      return;
-    }
-    final text = _draft.text;
+  Future<void> _send({String? question}) async {
+    if (!_canSend) return;
+    final text = question ?? _draft.text;
     if (!asistenMessageValid(text)) {
       setState(
         () => _failure = ApiFailure(
@@ -143,14 +154,18 @@ class _AsistenState extends State<_AsistenContent>
     });
     final owner = await stateSession.snapshot();
     if (!_valid(owner, generation)) return;
-    final result = await widget.api.sendAsisten(text, expectedSession: owner);
+    final result = await widget.api.sendAsisten(
+      text,
+      expectedSession: owner,
+      visitorMessageId: generation,
+    );
     if (!_valid(owner, generation)) return;
     setState(() {
       _sending = false;
       _failure = result.failure;
       if (result.isSuccess) {
         _items = AsistenChat.merge(_items, [result.data!]);
-        _draft.clear();
+        if (question == null) _draft.clear();
         _uncertain = false;
       } else {
         _uncertain =
@@ -167,7 +182,7 @@ class _AsistenState extends State<_AsistenContent>
   }
 
   Future<void> _open(int id) async {
-    if (!sessionActive || _opening || _wait > 0) return;
+    if (!sessionActive || _visitor || _opening || _wait > 0) return;
     _opening = true;
     try {
       await Navigator.push(
@@ -198,7 +213,9 @@ class _AsistenState extends State<_AsistenContent>
       _bubble(chat, user: false),
       if (widget.id == null)
         TextButton(
-          onPressed: _wait > 0 || _opening ? null : () => _open(chat.id),
+          onPressed: _visitor || _wait > 0 || _opening
+              ? null
+              : () => _open(chat.id),
           child: const Text('Buka detail'),
         ),
       const SizedBox(height: 24),
@@ -298,6 +315,33 @@ class _AsistenState extends State<_AsistenContent>
     ),
   );
 
+  Widget _quickQuestionPicker() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('Pertanyaan Cepat', style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 8),
+      Wrap(
+        key: const Key('asisten-quick-questions'),
+        alignment: WrapAlignment.start,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final (index, question) in _quickQuestions.indexed)
+            OutlinedButton(
+              key: ValueKey('asisten-quick-$index'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: _canSend ? () => _send(question: question) : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(question, textAlign: TextAlign.center),
+              ),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+    ],
+  );
+
   Widget _composer(bool compact) => Padding(
     padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
     child: Row(
@@ -333,7 +377,7 @@ class _AsistenState extends State<_AsistenContent>
               backgroundColor: const Color(0xFF009FE3),
               foregroundColor: Colors.black,
             ),
-            onPressed: _sending || _wait > 0 ? null : _send,
+            onPressed: _canSend ? () => _send() : null,
             child: Icon(
               Icons.send_rounded,
               semanticLabel: _uncertain
@@ -403,9 +447,14 @@ class _AsistenState extends State<_AsistenContent>
                     const Text(
                       'Jangan kirim password, OTP, atau token. Dr.Fisho dan WhatsApp adalah layanan terpisah.',
                     ),
-                    const Text(
-                      'Logout membersihkan tampilan lokal, bukan menghapus riwayat server. Draft hanya disimpan dalam memori sesi.',
-                    ),
+                    if (_visitor)
+                      const Text(
+                        'Mode pengunjung: AI memilih panduan publik. Percakapan hanya ada di layar ini.',
+                      )
+                    else
+                      const Text(
+                        'Logout membersihkan tampilan lokal, bukan menghapus riwayat server. Draft hanya disimpan dalam memori sesi.',
+                      ),
                     if (_wait > 0)
                       Text(
                         widget.api.asistenGate.localFallback
@@ -414,27 +463,29 @@ class _AsistenState extends State<_AsistenContent>
                       ),
                     if (_failure != null)
                       Text(_failure!.message, key: const Key('asisten-error')),
-                    if (_uncertain)
+                    if (_uncertain && !_visitor)
                       const Text(
                         'Hasil pengiriman belum dapat dipastikan. Periksa riwayat secara manual sebelum mengirim ulang. Tidak muncul pada satu halaman bukan bukti gagal; teks/tanggal yang sama bukan bukti pasti berhasil. Mengirim ulang berisiko duplikat.',
                         key: Key('asisten-uncertain'),
                       ),
-                    if (widget.id == null) ...[
+                    if (!_visitor && widget.id == null) ...[
                       const Text(
                         'Riwayat sendiri • kronologis: waktu terlama dahulu, lalu ID naik. Setiap pasangan berdiri sendiri, bukan percakapan berkelanjutan.',
                       ),
                     ],
-                    TextButton(
-                      key: const Key('asisten-refresh'),
-                      onPressed: _sending || _wait > 0 ? null : () => _load(),
-                      child: Text(
-                        widget.id == null
-                            ? 'Periksa / muat ulang riwayat'
-                            : 'Muat ulang detail',
+                    if (!_visitor)
+                      TextButton(
+                        key: const Key('asisten-refresh'),
+                        onPressed: _sending || _wait > 0 ? null : () => _load(),
+                        child: Text(
+                          widget.id == null
+                              ? 'Periksa / muat ulang riwayat'
+                              : 'Muat ulang detail',
+                        ),
                       ),
-                    ),
                     if (_loaded && _items.isEmpty)
                       const Text('Belum ada riwayat.'),
+                    if (widget.id == null) _quickQuestionPicker(),
                     ..._items.map(_pair),
                     if (widget.id == null && (_page?.hasNext ?? false))
                       TextButton(

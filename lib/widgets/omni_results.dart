@@ -3,9 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/omni_search.dart';
 import '../services/api_service.dart';
 import '../services/api_result.dart';
-import '../screens/pasar_screen.dart';
-import '../screens/forum_comments_screen.dart';
-import '../screens/berita_detail_screen.dart';
+import 'content_destination.dart';
 import 'session_boundary.dart';
 
 const guestContentSearchHint =
@@ -74,10 +72,7 @@ class OmniResultsState extends State<OmniResults>
   }
 
   Future<void> search([ContentKind? group]) async {
-    if (!sessionActive ||
-        !stateSession.hasSession ||
-        _searching ||
-        _seconds(_searchWait) > 0) {
+    if (!sessionActive || _searching || _seconds(_searchWait) > 0) {
       return;
     }
     final query = widget.query.trim();
@@ -147,45 +142,7 @@ class OmniResultsState extends State<OmniResults>
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => switch (kind) {
-            ContentKind.pasar => PasarScreen(api: api, product: data),
-            ContentKind.berita => BeritaDetailScreen(
-              api: api,
-              title: data['title'],
-              content: data['content'],
-              date: data['date'],
-              imageUrl: data['image'],
-            ),
-            ContentKind.forum => SessionBoundary(
-              api: api,
-              builder: (context) => Scaffold(
-                appBar: AppBar(title: const Text('Posting Forum')),
-                body: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Text(data['author_name']),
-                    Text(data['content']),
-                    if (data['image'] != null)
-                      Image.network(
-                        data['image'],
-                        errorBuilder: (_, e, s) =>
-                            const Icon(Icons.broken_image),
-                      ),
-                    TextButton(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              ForumCommentsScreen(api: api, postId: id),
-                        ),
-                      ),
-                      child: Text('${data['comments_count']} komentar'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          },
+          builder: (_) => contentDestination(api, kind, id, data, owner),
         ),
       );
     } finally {
@@ -197,9 +154,6 @@ class OmniResultsState extends State<OmniResults>
 
   @override
   Widget build(BuildContext context) {
-    if (!stateSession.hasSession) {
-      return const Text(guestContentSearchHint);
-    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

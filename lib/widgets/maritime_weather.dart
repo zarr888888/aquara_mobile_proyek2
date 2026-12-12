@@ -268,6 +268,15 @@ class MaritimeWeather extends StatelessWidget {
                                   ),
                               ],
                             ),
+                            if (b.source == 'Open-Meteo') ...[
+                              const SizedBox(height: 8),
+                              _HeaderPlate(
+                                Text(
+                                  'Estimasi model Open-Meteo di sekitar pelabuhan\n'
+                                  '${b.models.join(' · ')}',
+                                ),
+                              ),
+                            ],
                           ],
                         ],
                       ),
@@ -280,7 +289,14 @@ class MaritimeWeather extends StatelessWidget {
                       children: [
                         if (busy)
                           const Center(child: CircularProgressIndicator()),
-                        if (failure != null) Text(failure!),
+                        if (failure != null) ...[
+                          Text(failure!),
+                          if (reload != null)
+                            OutlinedButton(
+                              onPressed: reload,
+                              child: const Text('Coba lagi'),
+                            ),
+                        ],
                         if (wait != null) Text(wait!),
                         if (expired)
                           const Text('Prakiraan kedaluwarsa.')

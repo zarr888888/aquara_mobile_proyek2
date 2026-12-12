@@ -106,13 +106,16 @@ class WeatherBulletin extends ExternalInfo {
     this.to,
     this.slots,
     DateTime generated,
-  ) : super._(message, 'BMKG', generated, slots);
+    String source,
+    this.models,
+  ) : super._(message, source, generated, slots);
   @override
   bool get isMock => false;
   final String location;
   final bool upcoming;
   final DateTime from, to;
   final List<WeatherInfoItem> slots;
+  final List<String> models;
 
   factory WeatherBulletin.parse(
     String message,
@@ -122,13 +125,21 @@ class WeatherBulletin extends ExternalInfo {
     final loc = data['location'];
     final status = data['status'];
     final rows = data['items'];
+    final source = data['source'];
     if (data['is_mock'] != false ||
-        data['source'] != 'BMKG' ||
+        (source != 'BMKG' && source != 'Open-Meteo') ||
         loc is! Map<String, dynamic> ||
         loc['code'] != code ||
         (status != 'available' && status != 'upcoming') ||
         rows is! List) {
       throw const FormatException('Invalid bulletin');
+    }
+    final models = data['models'];
+    if (source == 'Open-Meteo' &&
+        (models is! List ||
+            models.isEmpty ||
+            models.any((m) => m is! String || m.trim().isEmpty))) {
+      throw const FormatException('Missing forecast model attribution');
     }
     final from = _instant(data, 'valid_from'), to = _instant(data, 'valid_to');
     if (!from.isBefore(to)) throw const FormatException('Invalid period');
@@ -151,13 +162,16 @@ class WeatherBulletin extends ExternalInfo {
       to,
       List.unmodifiable(slots),
       _instant(data, 'generated_at'),
+      source as String,
+      source == 'Open-Meteo'
+          ? List<String>.unmodifiable(models as List)
+          : const [],
     );
   }
 
   WeatherInfoItem? slotAt(DateTime now) {
     if (!now.isBefore(to)) return null;
-    if (upcoming) return slots.where((s) => s.validAt.isAfter(now)).firstOrNull;
-    if (now.isBefore(from)) return null;
+    if (now.isBefore(from)) return upcoming ? slots.firstOrNull : null;
     return slots.where((s) => !s.validAt.isAfter(now)).lastOrNull;
   }
 }

@@ -96,14 +96,16 @@ void main() {
       });
     }
   }
-  testWidgets('onboarding consultation uses SAMUDERA without changing paging', (
+  testWidgets('onboarding uses the SAMUDERA brand on the next page', (
     tester,
   ) async {
     await tester.pumpWidget(const MaterialApp(home: OnboardingScreen()));
     await tester.tap(find.text('Lanjut'));
-    await tester.pumpAndSettle();
-    expect(find.text('Konsultasi AI'), findsOneWidget);
-    expect(find.textContaining('AI SAMUDERA.'), findsOneWidget);
+    // The active mascot has a continuous swim ticker.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Cuaca dan Tempat Pelelangan Ikan'), findsOneWidget);
+    expect(find.text('SAMUDERA'), findsOneWidget);
     expect(find.textContaining('AQUARA'), findsNothing);
     expect(tester.takeException(), isNull);
   });

@@ -1,5 +1,6 @@
 import '../widgets/samudera_theme.dart';
 import '../widgets/session_boundary.dart';
+import '../widgets/visitor_access.dart';
 import '../widgets/profile_identity.dart';
 import '../widgets/pasar_operation_state.dart';
 import '../models/pasar_item.dart';
@@ -9,9 +10,11 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/market_whatsapp.dart';
 import '../services/api_service.dart';
 import 'tambah_jualan_screen.dart';
 import 'edit_jualan_screen.dart';
+import 'pesanan_screen.dart';
 import 'pre_order_screen.dart';
 import 'retail_screen.dart';
 
@@ -33,7 +36,7 @@ class PasarScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SessionBoundary(
     api: api,
-    private: true,
+    private: false,
     builder: (_) => _PasarScreenContent(
       product: product,
       targetItemId: targetItemId,
@@ -77,7 +80,7 @@ class _PasarScreenState extends State<_PasarScreenContent>
   List<dynamic> _items = [];
   bool _loading = true;
   String? _category, _saleType;
-  bool get _isLoggedIn => pasarActive;
+  bool get _isLoggedIn => pasarActive && stateSession.hasSession;
   String? get currentUserId => stateSession.metadata['user_id'];
 
   @override
@@ -88,7 +91,9 @@ class _PasarScreenState extends State<_PasarScreenContent>
 
   Future<void> _open() async {
     await openPasar();
-    if (pasarActive && widget.product != null) {
+    if (pasarActive &&
+        widget.product != null &&
+        _isLoggedIn == widget.product!.containsKey('nomor_wa')) {
       setState(() {
         _items = [widget.product!];
         _loading = false;
@@ -99,13 +104,34 @@ class _PasarScreenState extends State<_PasarScreenContent>
   }
 
   @override
+  bool get pasarAllowsVisitor => true;
+
+  @override
   void clearPasarPrivate() {
     _items = [];
   }
 
   bool _reading = false;
-  Future<void> _openRetail([Map<String, dynamic>? product]) async {
+  Future<void> _openOrders() async {
     if (!pasarActive || _preOrderOpening) return;
+    _preOrderOpening = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PesananScreen(api: _apiService),
+        ),
+      );
+    } finally {
+      _preOrderOpening = false;
+    }
+  }
+
+  Future<void> _openRetail(Map<String, dynamic> product) async {
+    if (!pasarActive || _preOrderOpening) return;
+    if (!_isLoggedIn) {
+      await VisitorAccess.require(context, _apiService);
+      return;
+    }
     _preOrderOpening = true;
     try {
       await Navigator.of(context).push(
@@ -113,21 +139,31 @@ class _PasarScreenState extends State<_PasarScreenContent>
           builder: (_) => RetailScreen(api: _apiService, product: product),
         ),
       );
-      if (pasarActive && product != null) await _refresh();
+      if (pasarActive) await _refresh();
     } finally {
       _preOrderOpening = false;
     }
   }
 
   bool _preOrderOpening = false;
-  Future<void> _openPreOrder({int? productId}) async {
+  Future<void> _openPreOrder({required int productId}) async {
     if (!pasarActive || _preOrderOpening) return;
+    if (!_isLoggedIn) {
+      await VisitorAccess.require(context, _apiService);
+      return;
+    }
+    if (!_items.any(
+      (item) =>
+          item['id'] == productId && canPreOrderPasar(item, currentUserId),
+    )) {
+      return;
+    }
     _preOrderOpening = true;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PreOrderScreen(
           api: _apiService,
-          view: productId == null ? PreOrderView.history : PreOrderView.form,
+          view: PreOrderView.form,
           id: productId,
           clock: widget.clock,
         ),
@@ -209,27 +245,37 @@ class _PasarScreenState extends State<_PasarScreenContent>
     ).format(price);
   }
 
-  void _hubungiPenjual(String nomor, String namaIkan, String harga) async {
-    if (!pasarActive || !RegExp(r'^\+?[0-9 ()-]+$').hasMatch(nomor)) return;
-    String nomorClean = nomor.replaceAll(RegExp(r'[^0-9]'), '');
-    if (nomorClean.isEmpty) return;
-    if (nomorClean.startsWith('0')) {
-      nomorClean = '62${nomorClean.substring(1)}';
+  void _hubungiPenjual(String? nomor, String namaIkan, String harga) async {
+    if (!pasarActive) return;
+    if (!_isLoggedIn) {
+      await VisitorAccess.require(context, _apiService);
+      return;
     }
-
-    String pesan =
-        "Halo Bapak/Ibu, saya tertarik dengan *$namaIkan* seharga *$harga* yang ada di aplikasi AQUARA. Apakah masih tersedia?";
-    String url = "https://wa.me/$nomorClean?text=${Uri.encodeComponent(pesan)}";
-
-    if (!await launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    )) {
+    final uri = marketWhatsAppUri(
+      nomor ?? '',
+      message:
+          'Halo Bapak/Ibu, saya tertarik dengan *$namaIkan* seharga '
+          '*$harga* yang ada di aplikasi SAMUDERA. Apakah masih tersedia?',
+    );
+    if (uri == null || !await openMarketWhatsApp(uri)) {
       if (!mounted || !sessionActive) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text("Gagal membuka WhatsApp")));
     }
+  }
+
+  Future<void> _openDirections(Uri uri) async {
+    if (!pasarActive) return;
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // The device may not have a handler for the link.
+    }
+    if (!mounted || !pasarActive) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Tidak dapat membuka rute.')));
   }
 
   @override
@@ -254,8 +300,9 @@ class _PasarScreenState extends State<_PasarScreenContent>
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
+        titleSpacing: 4,
         title: Text(
-          widget.targetItemId == null ? 'Pasar Ikan Indramayu' : 'Produk Pasar',
+          widget.targetItemId == null ? pasarTitle : 'Produk Pasar',
           style: GoogleFonts.poppins(
             fontWeight: FontWeight.bold,
             color: Colors.white,
@@ -267,20 +314,15 @@ class _PasarScreenState extends State<_PasarScreenContent>
           ContentSearchAction(api: _apiService),
           IconButton(
             icon: const Icon(Icons.receipt_long, color: Colors.white),
-            tooltip: 'Riwayat pre-order',
-            onPressed: () => _openPreOrder(),
-          ),
-          IconButton(
-            tooltip: 'Riwayat eceran',
-            icon: const Icon(Icons.shopping_bag_outlined),
-            onPressed: () => _openRetail(),
+            tooltip: 'Pesanan',
+            onPressed: _openOrders,
           ),
           IconButton(
             icon: const Icon(Icons.refresh, color: Colors.white),
             tooltip: 'Muat ulang Pasar',
-            onPressed: _loading || pasarBusy || pasarRemaining > 0
-                ? null
-                : _refresh,
+            onPressed: !_loading && !pasarBusy && pasarRemaining == 0
+                ? _refresh
+                : null,
           ),
         ],
       ),
@@ -375,7 +417,7 @@ class _PasarScreenState extends State<_PasarScreenContent>
                 }
 
                 return ListView.builder(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                   itemCount: pasarItems.length,
                   itemBuilder: (context, index) {
                     var item = pasarItems[index];
@@ -392,7 +434,7 @@ class _PasarScreenState extends State<_PasarScreenContent>
           ? FloatingActionButton.extended(
               onPressed: pasarBlocked || _loading ? null : () => _editor(),
               label: Text(
-                "Jual Hasil Tambak",
+                pasarSellTitle,
                 style: GoogleFonts.poppins(fontWeight: FontWeight.bold),
               ),
               icon: const Icon(Icons.add_shopping_cart),
@@ -415,7 +457,7 @@ class _PasarScreenState extends State<_PasarScreenContent>
         return AlertDialog(
           title: const Text("Hapus Jualan?"),
           content: const Text(
-            "Anda yakin ingin menghapus ikan ini dari pasar?",
+            "Anda yakin ingin menghapus produk ini dari pasar?",
           ),
           actions: [
             TextButton(
@@ -453,12 +495,14 @@ class _PasarScreenState extends State<_PasarScreenContent>
 
   Widget _buildPasarCard(dynamic item) {
     String fotoUrl = pasarImage(item['foto']) ?? '';
-    String namaIkan = item['nama_ikan'] ?? 'Ikan Tanpa Nama';
+    String namaIkan = item['nama_ikan'] ?? 'Produk tanpa nama';
     String hargaFormatted = formatRupiah(item['harga']);
-    String penjual = item['user'] != null
-        ? item['user']['name']
-        : 'Petani Anonim';
-    String lokasi = item['lokasi'] ?? 'Indramayu';
+    String penjual = item['user'] != null ? item['user']['name'] : 'Penjual';
+    final point = pasarItemPoint(item);
+    final lokasi = point == null
+        ? (item['lokasi'] ?? 'Lokasi belum tersedia') as String
+        : 'Titik di peta';
+    final owner = ownsPasar(item, currentUserId);
     String deskripsi =
         item['deskripsi'] ?? 'Tidak ada keterangan spesifikasi/minimal order.';
 
@@ -531,10 +575,11 @@ class _PasarScreenState extends State<_PasarScreenContent>
                       ),
                     ),
 
-                    if (ownsPasar(item, currentUserId))
+                    if (owner)
                       Padding(
                         padding: const EdgeInsets.only(left: 8.0),
                         child: PopupMenuButton<String>(
+                          tooltip: 'Opsi jualan',
                           enabled: !pasarBlocked && !_loading,
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
@@ -562,6 +607,12 @@ class _PasarScreenState extends State<_PasarScreenContent>
                       ),
                   ],
                 ),
+                if (point != null)
+                  OutlinedButton.icon(
+                    onPressed: () => _openDirections(pasarDirections(point)),
+                    icon: const Icon(Icons.directions_outlined),
+                    label: const Text('Buka rute di Google Maps'),
+                  ),
 
                 const SizedBox(height: 8),
                 Text(
@@ -631,7 +682,21 @@ class _PasarScreenState extends State<_PasarScreenContent>
 
                 const Divider(height: 24),
 
-                if (item['tipe_penjualan'] == 'grosir')
+                if (widget.product == null)
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => PasarScreen(
+                          api: _apiService,
+                          product: Map<String, dynamic>.from(item),
+                        ),
+                      ),
+                    ),
+                    child: const Text('Lihat detail produk'),
+                  ),
+
+                if ((!_isLoggedIn && item['tipe_penjualan'] == 'grosir') ||
+                    canPreOrderPasar(item, currentUserId))
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
@@ -643,12 +708,15 @@ class _PasarScreenState extends State<_PasarScreenContent>
                 if (item['tipe_penjualan'] == 'eceran')
                   TextButton(
                     onPressed:
-                        ownsPasar(item, currentUserId) ||
+                        !_isLoggedIn ||
+                            owner ||
                             (item['satuan_jual'] != null && item['harga'] > 0)
                         ? () => _openRetail(Map<String, dynamic>.from(item))
                         : null,
                     child: Text(
-                      ownsPasar(item, currentUserId)
+                      !_isLoggedIn && item['satuan_jual'] == null
+                          ? 'Beli'
+                          : owner
                           ? 'Atur harga dan satuan'
                           : item['satuan_jual'] == null
                           ? 'Satuan belum ditetapkan penjual'
@@ -656,31 +724,32 @@ class _PasarScreenState extends State<_PasarScreenContent>
                     ),
                   ),
 
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: () => _hubungiPenjual(
-                      item['nomor_wa'],
-                      namaIkan,
-                      hargaFormatted,
-                    ),
-                    icon: const Icon(Icons.chat, color: Colors.white),
-                    label: Text(
-                      "NEGO VIA WHATSAPP",
-                      style: GoogleFonts.poppins(
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                if (!owner)
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: () => _hubungiPenjual(
+                        item['nomor_wa'],
+                        namaIkan,
+                        hargaFormatted,
                       ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF8CC63F),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                      icon: const Icon(Icons.chat, color: Colors.white),
+                      label: Text(
+                        "NEGO VIA WHATSAPP",
+                        style: GoogleFonts.poppins(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
                       ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF8CC63F),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),

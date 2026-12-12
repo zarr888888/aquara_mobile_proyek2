@@ -17,7 +17,7 @@ const iconCredits = <IconCredit>[
     'https://www.flaticon.com/free-icon/computer-graphic_2962235',
   ),
   IconCredit(
-    'Pasar Ikan',
+    'Pasar Produk',
     'Magnific',
     'assets/icons/services/pasar.png',
     'https://www.flaticon.com/free-icon/fish-market_6044130',

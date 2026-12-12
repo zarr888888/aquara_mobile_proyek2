@@ -1,5 +1,21 @@
 # Security Contract
 
+**Auth Mobile demo:** lihat `C:/laragon/www/aquara_proyek2/docs/MOBILE_AUTH_DEMO.md` untuk delta kontrak, pengaturan, dan dampak APK lama. Deskripsi historis auth/OTP di bawah tidak berlaku jika bertentangan dengan delta tersebut.
+
+**Turnstile Managed:** bila diaktifkan, operasi masuk, daftar, Google (termasuk penautan), serta kirim/kirim ulang OTP publik mengirim `captcha_token` baru. Verifikasi OTP tetap meminta kode yang sah tanpa CAPTCHA kedua. Lihat `C:/laragon/www/aquara_proyek2/docs/TURNSTILE_LOCAL.md` untuk action, status error, konfigurasi HTTPS, dan uji lokal.
+
+## Berita — Kementerian & Umum
+
+`GET /api/info/national-news` (`info/national-news` di ApiClient, `ApiAccess.public`, tanpa Bearer). Tanpa body/query/pagination. HTTP 200: `{success:true,data:[{title,publisher,published_at,article_url,image_url}],meta:{last_synced_at,is_stale}}`. `published_at`, `image_url`, dan `last_synced_at` menerima `null`; thumbnail HTTPS yang tidak valid/tidak tersedia memakai kartu biru lokal. Waktu memakai ISO-8601 UTC, ditampilkan dalam waktu perangkat. `is_stale` yaitu snapshot lama setelah gagal atau usia minimal 90 menit. Sebelum keberhasilan pertama: daftar kosong, timestamp null, flag false. `Muat ulang` hanya membaca API, mempertahankan kartu yang terlihat jika GET gagal, dan menghormati `429`/`Retry-After`. Label tautan adalah `Buka di Google News` untuk `news.google.com`, selainnya `Buka Sumber`. Keadaan kosong menawarkan laman resmi KKP; bukan API. Tidak mengubah `posts` (Info Diskanla), Info KKP terpisah, Cuaca, atau pencarian.
+
+## Detail pesanan untuk kontak dan bukti Expo
+
+`GET retail-orders/{id}` dan `GET pre-order/{id}` (juga respons konfirmasi existing) menambahkan `buyer_name` dan `seller_name` (string/null). `seller_whatsapp` (string/null) hanya ada pada respons detail untuk pembeli; pakai normalisasi Pasar dan jangan memanggil detail katalog untuk mengambil nomor. Begitu produk Eceran tidak lagi tersedia, server boleh memakai telepon akun penjual pada snapshot pesanan. Perluasan tidak berlaku pada daftar atau POST pembuatan. Nilai lunas hanya `Lunas`; Grosir tidak menyimpan harga satuan/total. Notifikasi `pesanan_eceran` dan `pesanan_grosir` membawa ID pesanan pada `reference_id` dan dibuka lewat detail privat masing-masing.
+
+## Pemberitahuan moderasi Pasar dan Forum
+
+`moderasi_pasar` dan `moderasi_forum` hanya untuk pemilik. Detail menampilkan judul, nama/ringkasan dan alasan lengkap sebagai teks biasa dari `message`, serta `created_at`. `reference_id` null; tidak ada identitas petugas atau navigasi ke arsip. Lihat bagian 13 untuk kontrak inbox dan status baca.
+
 ## Pesanan eceran — kandidat 24 November 2026
 
 Seluruh rute berikut berawalan `/api`, membutuhkan Sanctum, dan tidak memakai `pre-order` atau tonase. Produk lama tetap memiliki `satuan_jual:null`: tidak bisa dipesan sampai pemilik secara eksplisit menetapkan satuan **dan** harga. Harga daftar produk adalah rupiah per satuan setelah penawaran ditetapkan.
@@ -406,7 +422,7 @@ Contoh body tanpa foto:
 
 ### POST /api/ubah-password
 
-**Body:** `old_password` wajib; `password` wajib minimal 6 karakter; `password_confirmation` wajib sama dengan `password` melalui aturan `confirmed`. Kirim semuanya sebagai string.
+**Body:** `old_password` wajib tanpa batas minimum baru; `password` mengikuti aturan Daftar dan Reset (minimal 15 karakter, maksimal 72 byte, tanpa NUL, dan tidak masuk daftar sandi umum); `password_confirmation` wajib sama dengan `password`. Kirim semuanya sebagai string.
 
 ```json
 {"old_password":"contoh-password","password":"password-baru-contoh","password_confirmation":"password-baru-contoh"}
@@ -424,7 +440,7 @@ Contoh body tanpa foto:
 {"success":false,"message":"Kata sandi lama yang Anda masukkan salah."}
 ```
 
-Batas minimal di endpoint ini berbeda dari reset OTP (12 karakter). Token tetap aktif setelah sukses.
+Kata sandi baru yang tidak memenuhi aturan mendapat `422`. Token tetap aktif setelah sukses.
 
 ### POST /api/ubah-kontak/send-otp
 
@@ -440,7 +456,7 @@ Batas minimal di endpoint ini berbeda dari reset OTP (12 karakter). Token tetap 
 {"success":true,"message":"OTP dikirim ke kontak baru."}
 ```
 
-OTP dikirim **ke kontak baru**, bukan kontak lama. Error format service dapat memakai key `target` dalam `errors`; konflik kontak memakai `target_contact`.
+OTP dikirim **ke kontak baru**, bukan kontak lama. Untuk WhatsApp mandiri lokal, sertakan `old_password` (kata sandi akun saat ini) pada setiap permintaan kirim. Email tidak memerlukan field ini. Error format service dapat memakai key `target` dalam `errors`; konflik kontak memakai `target_contact`.
 
 ### POST /api/ubah-kontak
 
@@ -460,7 +476,7 @@ Gunakan kontak/kanal yang sama dengan challenge; perubahan keduanya saat konfirm
 
 ### POST /api/hapus-akun/send-otp
 
-**Body:** `method` wajib `email`/`wa`. Kontak tujuan diambil dari akun pemilik token.
+**Body:** `method` wajib `email`/`wa`. Kontak tujuan diambil dari akun pemilik token; nomor WhatsApp harus terverifikasi. Jangan kirim `target_contact`, `phone`, atau `target`.
 
 ```json
 {"method":"wa"}
@@ -743,6 +759,9 @@ Untuk memakai default, **hilangkan key**, bukan mengirim `null`; controller mema
 | `jenis_sos` | Wajib, salah satu `Wabah Penyakit`, `Pencemaran Limbah`, `Cuaca Ekstrem` (kapitalisasi sesuai contoh) |
 | `deskripsi` | Wajib, string maksimal 5000 karakter |
 | `foto` | Opsional/null, file JPEG/JPG/PNG maksimal 2048 KB |
+| `judul` | Opsional/null di API, string maksimal 150 karakter; wajib di formulir Flutter baru |
+| `lokasi_manual` | Opsional/null, string maksimal 500 karakter |
+| `latitude`, `longitude` | Opsional; jika salah satu diisi, keduanya wajib. Nilai numerik (termasuk string numerik pada multipart), masing-masing −90..90 dan −180..180; disimpan hingga 6 desimal |
 
 ```json
 {"jenis_sos":"Wabah Penyakit","deskripsi":"Ikan tampak sakit sejak pagi."}
@@ -770,7 +789,27 @@ Untuk memakai default, **hilangkan key**, bukan mengirim `null`; controller mema
 {"success":true,"message":"Detail laporan darurat berhasil diambil","data":{"id":1,"user_id":1,"jenis_sos":"Wabah Penyakit","deskripsi":"Ikan tampak sakit sejak pagi.","foto":null,"status_laporan":"Diproses","admin_id":3,"created_at":"2026-09-29T08:00:00.000000Z","updated_at":"2026-09-29T09:00:00.000000Z"}}
 ```
 
-Status yang dapat dibaca: `Pending`, `Diproses`, `Selesai`. `404` jika ID bukan numerik, tidak ditemukan, atau milik pengguna lain.
+Status yang dapat dibaca: `Pending` (label Flutter **Menunggu**), `Diproses`, `Selesai`. `404` jika ID bukan numerik, tidak ditemukan, atau milik pengguna lain. `created_at` adalah waktu laporan diterima; `updated_at` bukan waktu perubahan status.
+
+POST, daftar dan detail dapat mengembalikan `judul`, `lokasi_manual`, `latitude` dan `longitude` (nullable; koordinat respons berupa angka). `has_private_photo` adalah boolean. Semua unggahan baru, termasuk dari APK lama, memakai foto privat: `foto` tetap `null` dan klien baru membaca foto melalui endpoint di bawah. URL pada `foto` lama dipertahankan; sebagian merupakan URL publik Cloudinary dan tidak dimigrasikan. Detail juga menambahkan dua field berikut:
+
+```json
+{"riwayat_status":[{"id":17,"status_laporan":"Diproses","changed_at":"2026-09-29T09:00:00.000000Z","catatan":"Sedang diperiksa.","has_evidence":false}],"ulasan":null}
+```
+
+`riwayat_status` berurutan sesuai pencatatan dan hanya berisi perubahan oleh petugas. `catatan` dapat `null`. Daftar dapat kosong pada laporan baru atau lama; status terakhir dan waktu penerimaan tetap dibaca dari laporan. `ulasan` adalah `null` atau objek `{rating, komentar, created_at}`. Detail tidak mengembalikan identitas pelaku per tahap maupun pengenal penyimpanan bukti.
+
+### GET /api/lapor-darurat/{id}/foto
+
+Sanctum, pemilik saja; panggil jika `has_private_photo` benar. **200** `{"success":true,"data":{"mime":"image/jpeg","base64":"..."}}`; MIME JPEG/PNG, maksimal 2048 KB data asal. **404** jika laporan tidak ada, bukan milik pemohon, atau tidak memiliki foto privat; **503** jika penyimpanan tidak tersedia; **429** batas 30 permintaan/menit. Respons `private, no-store`. Panel menggunakan sesi web dan policy petugas untuk membaca foto yang sama. Aplikasi lama tetap dapat mengirim dan membaca laporan, tetapi tidak menampilkan foto privat baru.
+
+### POST /api/lapor-darurat/{id}/ulasan
+
+Sanctum, pemilik saja. JSON `rating` wajib berupa bilangan bulat 1–5; `komentar` opsional/null, string maksimal 2000 karakter. Setelah status `Selesai`, server menyimpan satu ulasan per laporan. **201:** `{"success":true,"data":{"rating":4,"komentar":null,"created_at":"2026-09-29T10:00:00.000000Z"}}`. **409** jika belum selesai atau sudah diulas; **422** validasi; **404** laporan tidak ada/bukan milik pemohon; **429** batas 10 permintaan/menit. Tidak ada endpoint ubah atau hapus ulasan. Jika hasil kirim tidak pasti, muat ulang detail sebelum mengirim kembali.
+
+### GET /api/lapor-darurat/{id}/riwayat-status/{event}/bukti
+
+Sanctum, pemilik saja. Path adalah ID laporan dan ID entri `riwayat_status`; panggil jika `has_evidence` benar. **200:** `{"success":true,"data":{"mime":"image/png","base64":"..."}}` (`image/png` atau `image/jpeg`, sumber maksimal 2048 KB). **404** jika kombinasi laporan/entri/bukti tidak ditemukan atau laporan milik akun lain; **503** jika bukti tidak tersedia dari penyimpanan; **429** batas 30 permintaan/menit. Respons menggunakan `Cache-Control: private, no-store`. URL Cloudinary untuk bukti tindak lanjut tidak pernah dikirim ke APK. Petugas melihat bukti melalui jalur web panel dengan sesi dan kebijakan akses petugas.
 
 ## 9. Pre-order / Bursa Grosir
 
@@ -848,7 +887,7 @@ URL pagination mengikuti host deployment dan label dapat mengikuti bahasa framew
 
 **Akses semua endpoint bagian ini:** Sanctum. **Rate limit:** total 10 request/menit per user untuk kirim, riwayat, dan detail bersama-sama. Respons sukses memakai `Cache-Control: private, no-store`.
 
-Backend menggunakan OpenAI Responses API (`gpt-5.4-mini`, `store:false`) jika `OPENAI_API_KEY` tersedia. Tanpa kunci, jawaban berbasis aturan berlabel Simulasi. Jika provider gagal atau teks tidak lengkap, POST mengembalikan 503 tanpa menyimpan pasangan chat. Hanya hasil AI sukses memiliki `is_mock:false`. Field `is_mock` dilarang pada input; jangan menjadikannya layanan tanggap darurat atau meminta pengguna mengirim rahasia.
+Backend menggunakan Responses API OpenAI (default) atau Groq untuk memilih ID panduan publik berdasarkan pertanyaan saat ini. Laravel menyusun `reply` dari panduan, bukan dari teks model. Mode Simulasi hanya tersedia di luar produksi ketika OpenAI dipilih tanpa kunci. Provider gagal, timeout, atau hasil tidak valid menghasilkan 503 tanpa menyimpan pasangan chat dan tanpa retry otomatis. Hasil AI sukses memakai `is_mock:false`. Field `is_mock` dilarang pada input. Lihat [Asisten SAMUDERA](Asisten_SAMUDERA.md).
 
 ### POST /api/asisten/chat
 
@@ -866,7 +905,7 @@ Backend mendekode HTML entities, menghapus tag HTML/karakter kontrol, merapikan 
 {"success":true,"message":"Pesan berhasil diproses","data":{"id":1,"message":"Bagaimana membuat pre-order grosir?","reply":"[Asisten SAMUDERA — simulasi] Pilih komoditas grosir, isi tonase dan tanggal pengambilan melalui fitur Bursa Grosir.","is_mock":true,"created_at":"2026-09-29T08:00:00.000000Z"}}
 ```
 
-Pada mode simulasi, jawaban dipilih dari kata kunci SOS/darurat, grosir/pre-order, cuaca, atau jawaban default. Jangan mengasumsikan format respons POST sama dengan GET: POST memetakan `pertanyaan`/`jawaban` menjadi `message`/`reply`.
+Pertanyaan Cepat dan pesan yang diketik memakai kontrak POST yang sama. Pada mode Simulasi, aturan lokal memilih entri dari panduan yang sama. POST memetakan `pertanyaan`/`jawaban` menjadi `message`/`reply`.
 
 ### GET /api/asisten/chat
 
@@ -1009,7 +1048,7 @@ Seluruh data adalah **simulasi**, belum feed resmi KKP/BMKG atau lokasi TPI oper
 
 ### GET /api/notifications
 
-**Request:** tidak ada. Mengambil notifikasi milik pengguna dan notifikasi global (`user_id: null`), terbaru dahulu, tanpa pagination.
+Tanpa query, `data` tetap array penuh untuk APK lama. Flutter baru mengirim `page=1` dan seterusnya (integer 1–1000000), 30 item per halaman, urut `created_at` lalu `id` menurun. Respons `200 {success:true,data:[...],unread_count:2,has_more:false}`; `has_more` hanya untuk permintaan berhalaman. `unread_count` menghitung seluruh inbox yang terlihat, bukan hanya isi halaman. Membuka daftar tidak mengubah status.
 
 **200:**
 
@@ -1017,7 +1056,7 @@ Seluruh data adalah **simulasi**, belum feed resmi KKP/BMKG atau lokasi TPI oper
 {"success":true,"data":[{"id":1,"user_id":null,"title":"Info Pasar SAMUDERA Terbaru!","message":"Ada Lele nih!","type":"pasar","reference_id":10,"is_read":false,"created_at":"2026-09-29T08:00:00.000000Z","updated_at":"2026-09-29T08:00:00.000000Z"}]}
 ```
 
-Nilai `type` yang dibuat controller mencakup `pasar`, `forum`, dan `ai`; `reference_id` dapat null. Model belum memiliki cast `is_read` eksplisit, sehingga representasi bool/0/1 dapat mengikuti driver database.
+`is_read` adalah boolean; `reference_id` integer positif atau null. `pasar`/`forum`: publikasi ditujukan ke akun lain yang berhak; Cek Sekarang membaca `GET /api/pasars/{id}` atau `GET /api/forum/{id}` melalui rute detail existing. Jika ID kosong atau server memberi 403/404, isi notifikasi tetap terbaca. `pesanan_eceran`, `pesanan_grosir` dan `sos_bahari` ditujukan hanya ke pihak terkait; tidak ada tombol tujuan pada tipe ini. Tipe `ai` disembunyikan, tidak dibuat lagi; hasil analisis tidak dihapus.
 
 ### POST /api/notifications/{id}/read
 
@@ -1026,10 +1065,10 @@ Nilai `type` yang dibuat controller mencakup `pasar`, `forum`, dan `ai`; `refere
 **200:**
 
 ```json
-{"success":true}
+{"success":true,"unread_count":1}
 ```
 
-Notifikasi pribadi diubah menjadi `is_read = true`. Untuk notifikasi global, backend hanya mengembalikan sukses **tanpa menyimpan status baca per pengguna**. Jangan mengasumsikan bahwa GET berikutnya akan menandai notifikasi global sebagai terbaca.
+Baca satu idempoten; status entri global lama disimpan per akun. `GET /api/notifications/unread-count` dan `POST /api/notifications/read-all` juga mengembalikan `200 {success:true,unread_count:<integer>}` tanpa body/query; baca semua idempoten dan mencakup halaman yang belum dimuat. Endpoint inbox memakai `private, no-store` pada sukses dan 404 dari controller. Klien tidak memanggil endpoint inbox sebagai tamu atau menyimpan cache ke disk. Push topik lama dihentikan; inbox tetap tersedia setelah login.
 
 **404** jika tidak ada atau milik pengguna lain:
 

@@ -16,7 +16,7 @@ class SemuaKomoditasScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SessionBoundary(
     api: api,
-    private: true,
+    private: false,
     builder: (_) => _SemuaKomoditasScreenContent(api: api),
   );
 }

@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:aquara_mobile/screens/berita_detail_screen.dart';
 import 'package:aquara_mobile/screens/home_screen.dart';
 import 'package:aquara_mobile/screens/icon_credits_screen.dart';
-import 'package:aquara_mobile/screens/login_screen.dart';
+import 'package:aquara_mobile/screens/analysis_screen.dart';
 import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_service.dart';
 import 'package:aquara_mobile/services/session_service.dart';
@@ -13,6 +13,7 @@ import 'package:aquara_mobile/widgets/home_news_preview.dart';
 import 'package:aquara_mobile/widgets/commodity_card.dart';
 import 'package:aquara_mobile/widgets/home_services.dart';
 import 'package:aquara_mobile/widgets/service_discovery.dart';
+import 'package:aquara_mobile/widgets/samudera_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -90,6 +91,114 @@ void main() {
   http.Response response(Object data) =>
       http.Response(jsonEncode({'success': true, 'data': data}), 200);
 
+  for (final login in [false, true]) {
+    testWidgets('header attribution for signed-in=$login', (tester) async {
+      final (api, _) = await apiFor((_) async => response([]), login: login);
+      await tester.pumpWidget(MaterialApp(home: HomeScreen(api: api)));
+      await tester.pumpAndSettle();
+      expect(find.text('Diskanla Kab.Indramayu'), findsOneWidget);
+      expect(find.text('Kabupaten Indramayu'), findsNothing);
+      expect(
+        find.textContaining(login ? 'Hallo, Test' : 'Hallo, Pengunjung'),
+        findsOneWidget,
+      );
+    });
+  }
+
+  testWidgets(
+    'Geser steps between cards, reverses at the edges and hides when all fit',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      ServicePersona? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PersonaDiscoveryPanel(
+              onSelected: (value) => selected = value,
+            ),
+          ),
+        ),
+      );
+      final button = find.byKey(const ValueKey('persona-scroll-button'));
+      final strip = find.byType(SingleChildScrollView);
+      final controller = tester
+          .widget<SingleChildScrollView>(strip)
+          .controller!;
+      final second = find.byKey(const ValueKey('persona-laut'));
+      final target =
+          tester.getTopLeft(second).dx -
+          tester.getTopLeft(find.byKey(const ValueKey('persona-tawar'))).dx;
+      expect(
+        find.descendant(of: button, matching: find.byIcon(Icons.chevron_right)),
+        findsOneWidget,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(controller.offset, closeTo(target, 1));
+      await tester.tap(second);
+      expect(selected?.id, 'laut');
+      await tester.drag(strip, const Offset(-800, 0));
+      await tester.pumpAndSettle();
+      expect(controller.offset, controller.position.maxScrollExtent);
+      expect(
+        find.descendant(of: button, matching: find.byIcon(Icons.chevron_left)),
+        findsOneWidget,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(controller.offset, lessThan(controller.position.maxScrollExtent));
+      await tester.drag(strip, const Offset(800, 0));
+      await tester.pumpAndSettle();
+      expect(controller.offset, 0);
+      expect(
+        find.descendant(of: button, matching: find.byIcon(Icons.chevron_right)),
+        findsOneWidget,
+      );
+      tester.view.physicalSize = const Size(1100, 800);
+      await tester.pumpAndSettle();
+      expect(button, findsNothing);
+      expect(controller.position.maxScrollExtent, 0);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets('guide card surface and legibility in $brightness', (
+      tester,
+    ) async {
+      final theme = samuderaTheme(brightness);
+      final colors = theme.colorScheme;
+      final expected = brightness == Brightness.light
+          ? const Color(0xFFE6F4FB)
+          : Color.alphaBlend(
+              colors.primary.withValues(alpha: .14),
+              colors.surface,
+            );
+      for (final guide in appGuides) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: GuideBanner(guide: guide, onTap: () {}),
+            ),
+          ),
+        );
+        final card = tester.widget<Card>(find.byType(Card));
+        expect(card.color, expected);
+        expect(card.surfaceTintColor, Colors.transparent);
+        final title = tester.element(find.text(guide.title));
+        final ink = DefaultTextStyle.of(title).style.color!.computeLuminance();
+        final surface = expected.computeLuminance();
+        final contrast = ink > surface
+            ? (ink + .05) / (surface + .05)
+            : (surface + .05) / (ink + .05);
+        expect(contrast, greaterThanOrEqualTo(4.5));
+      }
+    });
+  }
+
   for (final count in [0, 1, 2, 3, 5]) {
     testWidgets(
       'news $count real entries, deduplicated, exact detail and nullable date',
@@ -134,7 +243,9 @@ void main() {
     var calls = 0;
     final (api, _) = await apiFor((r) async {
       calls++;
-      return response([]);
+      expect(r.url.path, '/api/visitor/posts');
+      expect(r.headers['Authorization'], isNull);
+      return response([post(1)]);
     }, login: false);
     await tester.pumpWidget(
       MaterialApp(
@@ -144,8 +255,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(calls, 0);
-    expect(find.textContaining('Masuk untuk membaca berita'), findsOneWidget);
+    expect(calls, 1);
+    expect(find.text('Artikel 1'), findsOneWidget);
   });
   for (final malformed in [false, true]) {
     testWidgets('news failure malformed=$malformed only retries manually', (
@@ -183,7 +294,12 @@ void main() {
   }
   testWidgets('late news discarded on session switch', (tester) async {
     final pending = Completer<http.Response>();
-    final (api, session) = await apiFor((r) => pending.future);
+    var posts = 0;
+    final (api, session) = await apiFor((r) {
+      if (r.url.path == '/api/posts' && posts++ == 0) return pending.future;
+      expect(r.headers['Authorization'], 'Bearer other');
+      return Future.value(response([]));
+    });
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -198,7 +314,7 @@ void main() {
     pending.complete(response([post(1)]));
     await tester.pumpAndSettle();
     expect(find.text('Artikel 1'), findsNothing);
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Hallo, Other '), findsOneWidget);
   });
 
   for (final dark in [false, true]) {
@@ -245,6 +361,11 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.text(persona.title), findsOneWidget);
+          final frames = tester.widgetList<ServiceIconFrame>(
+            find.byType(ServiceIconFrame),
+          );
+          expect(frames.map((frame) => frame.service.id), persona.services);
+          expect(frames.every((frame) => !frame.usePastel), isTrue);
           await tester.drag(
             find.byType(SingleChildScrollView),
             const Offset(0, -900),
@@ -343,6 +464,81 @@ void main() {
     });
   });
 
+  for (final (width, scale) in [(360.0, 1.0), (320.0, 2.0)]) {
+    testWidgets(
+      'persona labels wrap at word boundaries at $width dp / ${scale}x',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 700);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final picked = <String>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: samuderaTheme(Brightness.light),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: PersonaDiscoveryPanel(
+                  onSelected: (persona) => picked.add(persona.id),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final scroll = find.byType(Scrollable);
+        for (final persona in servicePersonas) {
+          final tile = find.byKey(ValueKey('persona-${persona.id}'));
+          final label = find.descendant(
+            of: tile,
+            matching: find.byWidgetPredicate(
+              (w) => w is Text && w.semanticsLabel == persona.title,
+            ),
+          );
+          final text = tester.widget<Text>(label);
+          if (persona.id == 'tawar' || persona.id == 'laut') {
+            expect(text.data, persona.title.replaceFirst(' ', '\n'));
+          }
+          final rich = find.descendant(
+            of: label,
+            matching: find.byType(RichText),
+          );
+          final paragraph = tester.widget<RichText>(rich);
+          final painter = TextPainter(
+            text: paragraph.text,
+            textDirection: TextDirection.ltr,
+            textScaler: paragraph.textScaler,
+          )..layout(maxWidth: tester.getSize(rich).width);
+          if (scale == 1 && (persona.id == 'tawar' || persona.id == 'laut')) {
+            expect(painter.computeLineMetrics(), hasLength(2));
+          }
+          for (final match in RegExp(r'\S+').allMatches(text.data!)) {
+            expect(
+              painter.getBoxesForSelection(
+                TextSelection(baseOffset: match.start, extentOffset: match.end),
+              ),
+              hasLength(1),
+              reason: match.group(0),
+            );
+          }
+          painter.dispose();
+          await tester.scrollUntilVisible(tile, 90, scrollable: scroll);
+          await tester.pumpAndSettle();
+          await tester.tap(tile);
+        }
+        expect(picked, servicePersonas.map((p) => p.id));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'processor choice/detail use same real photo with preserved ratio',
     (tester) async {
@@ -350,12 +546,28 @@ void main() {
       expect(persona.photo, 'pengolah');
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: PersonaChoices(onSelected: (_) {})),
+          home: Scaffold(body: PersonaDiscoveryPanel(onSelected: (_) {})),
         ),
       );
       await tester.pumpAndSettle();
       final photos = tester.widgetList<DiscoveryPhoto>(
         find.byType(DiscoveryPhoto),
+      );
+      final panel = find.byType(PersonaDiscoveryPanel);
+      expect(
+        find.descendant(
+          of: panel,
+          matching: find.text('Cari Layanan Sesuai Kebutuhanmu'),
+        ),
+        findsOneWidget,
+      );
+      final scroll = find.descendant(
+        of: panel,
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(
+        tester.widget<SingleChildScrollView>(scroll).scrollDirection,
+        Axis.horizontal,
       );
       expect(photos.singleWhere((p) => p.photo == 'pengolah').round, true);
       await tester.pumpWidget(
@@ -389,33 +601,35 @@ void main() {
     },
   );
 
-  testWidgets(
-    'persona route double-open guarded, recommendation keeps guest guard',
-    (tester) async {
-      var calls = 0;
-      final (api, _) = await apiFor((r) async {
-        calls++;
-        return response([]);
-      }, login: false);
-      await tester.pumpWidget(MaterialApp(home: HomeScreen(api: api)));
-      await tester.pumpAndSettle();
-      final choice = tester.widget<InkWell>(
-        find.byKey(const ValueKey('persona-tawar')),
-      );
-      choice.onTap!();
-      choice.onTap!();
-      await tester.pumpAndSettle();
-      expect(find.byType(PersonaDetailScreen), findsOneWidget);
-      final recommendation = tester.widget<InkWell>(
-        find.byKey(const ValueKey('persona-service-analysis')),
-      );
-      recommendation.onTap!();
-      recommendation.onTap!();
-      await tester.pumpAndSettle();
-      expect(find.byType(LoginScreen), findsOneWidget);
-      expect(calls, 0);
-    },
-  );
+  testWidgets('persona double-open guarded; guest gets read-only analysis', (
+    tester,
+  ) async {
+    var calls = 0;
+    final (api, _) = await apiFor((r) async {
+      calls++;
+      return response([]);
+    }, login: false);
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(api: api)));
+    await tester.pumpAndSettle();
+    final choice = tester.widget<InkWell>(
+      find.byKey(const ValueKey('persona-tawar')),
+    );
+    choice.onTap!();
+    choice.onTap!();
+    await tester.pumpAndSettle();
+    expect(find.byType(PersonaDetailScreen), findsOneWidget);
+    final recommendation = tester.widget<InkWell>(
+      find.byKey(const ValueKey('persona-service-analysis')),
+    );
+    recommendation.onTap!();
+    recommendation.onTap!();
+    await tester.pumpAndSettle();
+    expect(find.byType(AnalysisScreen), findsOneWidget);
+    expect(calls, 3);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(PersonaDetailScreen), findsOneWidget);
+  });
 
   testWidgets(
     'all three banner taps open matching public guide; back restores home',

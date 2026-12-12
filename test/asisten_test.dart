@@ -3,17 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:aquara_mobile/models/asisten_chat.dart';
 import 'package:aquara_mobile/screens/asisten_samudera_screen.dart';
-import 'package:aquara_mobile/screens/login_screen.dart';
 import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_result.dart';
 import 'package:aquara_mobile/services/api_service.dart';
 import 'package:aquara_mobile/services/session_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/home_recovery_fixture.dart';
 import 'services/fake_token_store.dart';
 
 Map<String, Object?> chat({int id = 1, bool post = false}) => {
@@ -83,6 +84,8 @@ void main() {
         timeout: timeout,
         clock: () => now,
         clientFactory: () => MockClient((r) {
+          final home = homeRecoveryResponse(r);
+          if (home != null) return Future.value(home);
           requests.add(r);
           return handler(r);
         }),
@@ -388,6 +391,71 @@ void main() {
     expect(requests.length, 1);
   });
 
+  widgetTest('quick question shares send guard and preserves draft', (
+    tester,
+  ) async {
+    final pending = Completer<http.Response>();
+    handler = (r) async =>
+        r.method == 'POST' ? pending.future : envelope(history([], total: 0));
+    await mount(tester);
+    final draft = find.byKey(const Key('asisten-draft'));
+    const freeText = 'ombak Karangsong liat dmn?';
+    await tester.enterText(draft, freeText);
+    final quick = find.byKey(const Key('asisten-quick-0'));
+    await tester.ensureVisible(quick);
+    await tester.tap(quick);
+    await tester.tap(quick);
+    await tester.pump();
+    expect(
+      requests.where((r) => r.method == 'POST').single.body,
+      jsonEncode({'message': 'Apa saja fitur SAMUDERA?'}),
+    );
+    expect(tester.widget<OutlinedButton>(quick).onPressed, isNull);
+    pending.complete(
+      envelope({
+        ...chat(post: true),
+        'reply': 'Buka Semua Layanan.',
+        'is_mock': false,
+      }, 201),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('asisten-answer-1')));
+    expect(find.text('Buka Semua Layanan.'), findsOneWidget);
+    expect(find.text('Gombyang • AI'), findsOneWidget);
+    expect(tester.widget<TextField>(draft).controller!.text, freeText);
+
+    handler = (r) async =>
+        http.Response('{}', 429, headers: {'retry-after': '4'});
+    await tester.tap(find.byKey(const Key('asisten-send')));
+    await tester.pumpAndSettle();
+    expect(requests.last.body, jsonEncode({'message': freeText}));
+    expect(tester.widget<TextField>(draft).controller!.text, freeText);
+    await tester.ensureVisible(quick);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(quick).onPressed, isNull);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('asisten-send')))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(quick);
+    await tester.pump();
+    expect(requests.where((r) => r.method == 'POST'), hasLength(2));
+
+    now = now.add(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 1));
+    handler = (r) async => envelope({
+      ...chat(id: 2, post: true),
+      'reply': 'Pilih Karangsong di Cuaca Maritim.',
+    }, 201);
+    await tester.tap(find.byKey(const Key('asisten-send')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('asisten-answer-2')));
+    expect(find.text('Pilih Karangsong di Cuaca Maritim.'), findsOneWidget);
+    expect(tester.widget<TextField>(draft).controller!.text, isEmpty);
+  });
+
   widgetTest('double submit, server text, plain text and detail endpoint', (
     tester,
   ) async {
@@ -403,6 +471,11 @@ void main() {
     expect(requests.where((r) => r.method == 'POST').length, 1);
     pending.complete(envelope({...chat(post: true), 'is_mock': false}, 201));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('asisten-1')),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.byKey(const Key('asisten-1')), findsOneWidget);
     expect(find.text('Gombyang • AI'), findsOneWidget);
     expect(
@@ -435,8 +508,14 @@ void main() {
     'chat bubbles use actual text/time; menu is manual and preserves draft',
     (tester) async {
       await mount(tester);
+      expect(find.text('Balasan otomatis'), findsOneWidget);
       final question = find.byKey(const Key('asisten-question-1'));
       final answer = find.byKey(const Key('asisten-answer-1'));
+      await tester.scrollUntilVisible(
+        answer,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(
         tester.getRect(question).right,
         greaterThan(tester.getRect(answer).left),
@@ -448,7 +527,6 @@ void main() {
         ),
         findsNWidgets(2),
       );
-      expect(find.text('Balasan otomatis'), findsOneWidget);
       await tester.enterText(
         find.byKey(const Key('asisten-draft')),
         'draft tetap',
@@ -482,7 +560,10 @@ void main() {
       await tap(tester, 'asisten-send');
       await tester.pumpAndSettle();
       if (status == 503) {
-        expect(find.text('Asisten belum tersedia'), findsOneWidget);
+        expect(
+          find.text('Asisten sedang tidak tersedia. Coba lagi nanti.'),
+          findsOneWidget,
+        );
       }
       expect(
         tester
@@ -514,7 +595,11 @@ void main() {
           : Future.value(envelope(history([chat(id: 22)])));
       await tap(tester, 'asisten-more');
       // Do not pumpAndSettle while a progress indicator is active.
-      await tester.ensureVisible(find.byKey(const Key('asisten-refresh')));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('asisten-refresh')),
+        -180,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pump();
       await tester.tap(find.byKey(const Key('asisten-refresh')));
       await tester.pumpAndSettle();
@@ -595,7 +680,7 @@ void main() {
     await tester.pump();
     await logout;
     await tester.pumpAndSettle();
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Hallo, Pengunjung'), findsOneWidget);
     expect(find.text('Pesan bersih 1'), findsNothing);
     expect(
       tester.state<NavigatorState>(find.byType(Navigator)).canPop(),
@@ -625,7 +710,12 @@ void main() {
       await tester.pump();
       await clear;
       await mount(tester, id: id);
-      expect(find.byType(LoginScreen), findsOneWidget);
+      if (id == null) {
+        expect(find.byKey(const Key('asisten-draft')), findsOneWidget);
+      } else {
+        expect(find.text('Login diperlukan'), findsOneWidget);
+        expect(find.byKey(const Key('asisten-draft')), findsNothing);
+      }
       expect(requests, isEmpty);
     });
   }
@@ -647,7 +737,7 @@ void main() {
     await tester.pump();
     await switchAccount;
     await tester.pumpAndSettle();
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Hallo, B '), findsOneWidget);
     pending.complete(envelope(chat(post: true), 201));
     await tester.pumpAndSettle();
     expect(find.text('private draft A'), findsNothing);
@@ -682,6 +772,65 @@ void main() {
       addTearDown(tester.view.resetViewInsets);
       await tester.pump();
       expect(tester.takeException(), isNull);
+      await tester.scrollUntilVisible(
+        find.text('Pertanyaan Cepat'),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final quick = find.byKey(const Key('asisten-quick-questions'));
+      final wrap = tester.widget<Wrap>(quick);
+      expect(wrap.spacing, 8);
+      expect(wrap.runSpacing, 8);
+      final wrapBounds = tester.getRect(quick);
+      const questions = [
+        'Apa saja fitur SAMUDERA?',
+        'Gombyang bisa bantu apa?',
+        'Cara cek cuaca maritim?',
+        'Cara mencari TPI?',
+        'Cara konsultasi dengan Dinas?',
+      ];
+      final chatArea = find.byType(ListView);
+      final composer = find.byKey(const Key('asisten-draft'));
+      Rect? previous;
+      for (final (i, question) in questions.indexed) {
+        final option = find.byKey(ValueKey('asisten-quick-$i'));
+        final bounds = tester.getRect(option);
+        expect(bounds.left, greaterThanOrEqualTo(wrapBounds.left));
+        expect(bounds.right, lessThanOrEqualTo(wrapBounds.right));
+        if (previous != null) {
+          if (bounds.top > previous.top) {
+            expect(bounds.left, wrapBounds.left);
+            expect(bounds.top - previous.bottom, greaterThanOrEqualTo(8));
+          } else {
+            expect(bounds.left - previous.right, closeTo(8, .01));
+          }
+        }
+        previous = bounds;
+        final label = find.descendant(
+          of: option,
+          matching: find.text(question),
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(label);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(paragraph.overflow, isNot(TextOverflow.ellipsis));
+      }
+      expect(
+        tester.getTopLeft(find.byKey(const Key('asisten-quick-1'))).dy,
+        greaterThan(
+          tester.getTopLeft(find.byKey(const Key('asisten-quick-0'))).dy,
+        ),
+      );
+      for (var i = 0; i < questions.length; i++) {
+        final option = find.byKey(ValueKey('asisten-quick-$i'));
+        await Scrollable.ensureVisible(tester.element(option), alignment: .5);
+        await tester.pumpAndSettle();
+        expect(option.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(option).overlaps(tester.getRect(chatArea)),
+          isTrue,
+        );
+        expect(composer.hitTestable(), findsOneWidget);
+      }
       expect(
         find.byKey(const Key('asisten-send')).hitTestable(),
         findsOneWidget,

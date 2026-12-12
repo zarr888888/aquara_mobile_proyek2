@@ -9,30 +9,37 @@ const _res = 'android/app/src/main/res';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('generator targets Android and preserves the original logo canvas', () {
-    final config = File('pubspec.yaml').readAsStringSync();
-    final branding = config
-        .split('flutter_launcher_icons:\n')
-        .last
-        .split('\nflutter:')
-        .first;
-    expect(branding, contains('android: true'));
-    expect(branding, contains('ios: false'));
-    expect(branding, isNot(contains('generate: true')));
-    expect(branding, contains('adaptive_icon_foreground_inset: 0'));
-    expect(branding, isNot(contains('assets/logo2.png')));
-    expect(branding, contains('assets/images/branding/SAMUDERA_FIX_LOGO.png'));
-    final adaptive = File(
-      '$_res/mipmap-anydpi-v26/ic_launcher.xml',
-    ).readAsStringSync();
-    expect(adaptive, contains('@color/ic_launcher_background'));
-    expect(adaptive, contains('@drawable/ic_launcher_foreground'));
-    expect(adaptive, contains('android:inset="0%"'));
-    expect(
-      File('$_res/values/colors.xml').readAsStringSync(),
-      contains('#FFFFFF'),
-    );
-  });
+  test(
+    'generator targets Android and uses centered launcher-only canvases',
+    () {
+      final config = File('pubspec.yaml').readAsStringSync();
+      final branding = config
+          .split('flutter_launcher_icons:\n')
+          .last
+          .split('\nflutter:')
+          .first;
+      expect(branding, contains('android: true'));
+      expect(branding, contains('ios: false'));
+      expect(branding, isNot(contains('generate: true')));
+      expect(branding, contains('adaptive_icon_foreground_inset: 0'));
+      expect(branding, isNot(contains('assets/logo2.png')));
+      expect(branding, contains('assets/images/branding/launcher_legacy.png'));
+      expect(
+        branding,
+        contains('assets/images/branding/launcher_foreground.png'),
+      );
+      final adaptive = File(
+        '$_res/mipmap-anydpi-v26/ic_launcher.xml',
+      ).readAsStringSync();
+      expect(adaptive, contains('@color/ic_launcher_background'));
+      expect(adaptive, contains('@drawable/ic_launcher_foreground'));
+      expect(adaptive, contains('android:inset="0%"'));
+      expect(
+        File('$_res/values/colors.xml').readAsStringSync(),
+        contains('#FFFFFF'),
+      );
+    },
+  );
 
   test('pre-31 and API 31 light/dark resolve to the branded splash', () {
     for (final qualifier in ['drawable', 'drawable-v21']) {
@@ -81,12 +88,19 @@ void main() {
           var transparent = 0;
           var blue = false;
           var gold = false;
+          var left = size, top = size, right = -1, bottom = -1;
           for (var y = 0; y < size; y++) {
             for (var x = 0; x < size; x++) {
               final offset = (y * size + x) * 4;
               final alpha = pixels.getUint8(offset + 3);
               if (alpha == 0) {
                 transparent++;
+                continue;
+              }
+              final r = pixels.getUint8(offset);
+              final g = pixels.getUint8(offset + 1);
+              final b = pixels.getUint8(offset + 2);
+              if (spec.$1 == 'mipmap' && r > 240 && g > 240 && b > 240) {
                 continue;
               }
               visible++;
@@ -99,15 +113,22 @@ void main() {
                 lessThanOrEqualTo(size * spec.$4),
                 reason: '${file.path}: visible pixel outside safe circle',
               );
-              final r = pixels.getUint8(offset);
-              final g = pixels.getUint8(offset + 1);
-              final b = pixels.getUint8(offset + 2);
+              if (alpha > 50 && math.min(r, math.min(g, b)) < 230) {
+                left = math.min(left, x);
+                top = math.min(top, y);
+                right = math.max(right, x);
+                bottom = math.max(bottom, y);
+              }
               blue |= alpha > 200 && b > r && g > r;
               gold |= alpha > 200 && r > b && g > b;
             }
           }
           expect(visible, greaterThan(0));
-          expect(transparent, greaterThan(visible));
+          if (spec.$1 != 'mipmap') expect(transparent, greaterThan(visible));
+          if (spec.$2.startsWith('ic_launcher')) {
+            expect((left + right + 1) / 2, closeTo(size / 2, 2));
+            expect((top + bottom + 1) / 2, closeTo(size / 2, 2));
+          }
           expect(blue && gold, isTrue);
         } finally {
           image.dispose();

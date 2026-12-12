@@ -3,6 +3,7 @@ import '../widgets/session_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'ganti_password_screen.dart';
+import 'informasi_pribadi_screen.dart';
 import 'ubah_kontak_screen.dart';
 import 'otp_screen.dart';
 
@@ -10,7 +11,6 @@ import 'bantuan_screen.dart';
 import 'syarat_ketentuan_screen.dart';
 import 'tentang_aquara_screen.dart';
 import '../widgets/app_version_label.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 
 class PengaturanScreen extends StatelessWidget {
   const PengaturanScreen({super.key});
@@ -31,28 +31,16 @@ class _PengaturanScreenContent extends StatefulWidget {
 
 class _PengaturanScreenState extends State<_PengaturanScreenContent>
     with SessionOwnedState<_PengaturanScreenContent> {
-  // Variabel sementara untuk tombol Switch
-  final bool _isDarkMode = false;
-  bool _isNotifOn = true;
+  ColorScheme get _colors => Theme.of(context).colorScheme;
 
   @override
   Widget build(BuildContext context) {
-    final indramayuBlue = const Color(0xFF009FE3);
-
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
+      backgroundColor: _colors.surfaceContainerLow,
       appBar: AppBar(
-        title: Text(
-          "Pengaturan",
-          style: GoogleFonts.poppins(
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-          ),
-        ),
-        backgroundColor: indramayuBlue,
-        elevation: 0,
+        title: const Text('Pengaturan'),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.pop(context),
         ),
       ),
@@ -62,6 +50,22 @@ class _PengaturanScreenState extends State<_PengaturanScreenContent>
           // KELOMPOK 1: AKUN & KEAMANAN
           _buildSectionHeader("Akun & Keamanan"),
           _buildSettingsCard([
+            if (stateSession.hasSession) ...[
+              _buildListTile(
+                Icons.person_outline,
+                'Informasi Pribadi',
+                onTap: () {
+                  if (!sessionActive || !stateSession.hasSession) return;
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const InformasiPribadiScreen(),
+                    ),
+                  );
+                },
+              ),
+              _buildDivider(),
+            ],
             _buildListTile(
               Icons.email_outlined,
               "Ubah Email / Nomor HP",
@@ -104,21 +108,20 @@ class _PengaturanScreenState extends State<_PengaturanScreenContent>
                       ),
                     ),
                     content: Text(
-                      "Semua data tambak, forum, dan profil Anda akan hilang. Apakah Anda yakin?",
+                      'Akun Anda di SAMUDERA akan dihapus setelah verifikasi OTP. '
+                      'Anda akan kehilangan akses ke profil dan layanan perikanan & '
+                      'kelautan yang terkait dengan akun ini. Apakah Anda ingin melanjutkan?',
                       style: GoogleFonts.poppins(),
                     ),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(dialogContext),
-                        child: const Text(
-                          "Batal",
-                          style: TextStyle(color: Colors.grey),
-                        ),
+                        child: const Text("Batal"),
                       ),
                       TextButton(
                         onPressed: () {
                           Navigator.pop(dialogContext);
-                          _showDeleteOtpMethodDialog(context);
+                          _openDeleteOtp(context);
                         },
                         child: const Text(
                           "Ya, Hapus",
@@ -140,83 +143,36 @@ class _PengaturanScreenState extends State<_PengaturanScreenContent>
           // KELOMPOK 2: PREFERENSI APLIKASI
           _buildSectionHeader("Preferensi Aplikasi"),
           _buildSettingsCard([
-            SwitchListTile(
-              activeTrackColor: indramayuBlue,
-              secondary: const Icon(
-                Icons.dark_mode_outlined,
-                color: Colors.black87,
+            ValueListenableBuilder<ThemeMode>(
+              valueListenable: themeNotifier,
+              builder: (context, mode, _) => SwitchListTile(
+                key: const Key('settings-dark-mode'),
+                secondary: Icon(
+                  Icons.dark_mode_outlined,
+                  color: _colors.onSurfaceVariant,
+                ),
+                title: Text(
+                  "Mode Gelap (Dark Mode)",
+                  style: GoogleFonts.poppins(fontSize: 14),
+                ),
+                value: mode == ThemeMode.dark,
+                onChanged: (value) async {
+                  final saved = await setSamuderaDarkMode(value);
+                  if (!saved && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Pilihan tema tidak dapat disimpan.'),
+                      ),
+                    );
+                  }
+                },
               ),
-              title: Text(
-                "Mode Gelap (Dark Mode)",
-                style: GoogleFonts.poppins(fontSize: 14),
-              ),
-              value: false,
-              onChanged: (value) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      "Fitur Dark Mode sedang dalam pengembangan untuk versi berikutnya!",
-                    ),
-                    backgroundColor: SamuderaColors.orange,
-                  ),
-                );
-              },
             ),
             _buildDivider(),
-            SwitchListTile(
-              activeTrackColor: indramayuBlue,
-              secondary: const Icon(
-                Icons.notifications_active_outlined,
-                color: Colors.black87,
-              ),
-              title: Text(
-                "Notifikasi Info Pasar",
-                style: GoogleFonts.poppins(fontSize: 14),
-              ),
-              value: _isNotifOn,
-              onChanged: (value) async {
-                setState(() => _isNotifOn = value);
-
-                if (value) {
-                  try {
-                    await FirebaseMessaging.instance.subscribeToTopic(
-                      "info_pasar",
-                    );
-                    if (!context.mounted || !sessionActive) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          "Anda akan menerima notifikasi Info Pasar.",
-                        ),
-                        backgroundColor: SamuderaColors.green,
-                      ),
-                    );
-                  } catch (e) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text("Gagal mengaktifkan notifikasi."),
-                        backgroundColor: SamuderaColors.orange,
-                      ),
-                    );
-                    setState(() => _isNotifOn = false);
-                  }
-                } else {
-                  try {
-                    await FirebaseMessaging.instance.unsubscribeFromTopic(
-                      "info_pasar",
-                    );
-                    if (!context.mounted || !sessionActive) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text("Notifikasi Info Pasar dimatikan."),
-                        backgroundColor: SamuderaColors.orange,
-                      ),
-                    );
-                  } catch (e) {
-                    setState(() => _isNotifOn = true);
-                  }
-                }
-              },
+            const ListTile(
+              leading: Icon(Icons.notifications_outlined),
+              title: Text('Notifikasi SAMUDERA'),
+              subtitle: Text('Buka ikon lonceng di Beranda setelah login.'),
             ),
           ]),
 
@@ -271,10 +227,16 @@ class _PengaturanScreenState extends State<_PengaturanScreenContent>
               children: [
                 Text(
                   'SAMUDERA',
-                  style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey),
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    color: _colors.onSurfaceVariant,
+                  ),
                 ),
                 AppVersionLabel(
-                  style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey),
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    color: _colors.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -292,25 +254,19 @@ class _PengaturanScreenState extends State<_PengaturanScreenContent>
         style: GoogleFonts.poppins(
           fontSize: 14,
           fontWeight: FontWeight.bold,
-          color: Colors.grey[700],
+          color: _colors.onSurfaceVariant,
         ),
       ),
     );
   }
 
   Widget _buildSettingsCard(List<Widget> children) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(15),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.grey.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
+    return Material(
+      color: _colors.brightness == Brightness.dark
+          ? _colors.surfaceContainer
+          : _colors.surface,
+      borderRadius: BorderRadius.circular(15),
+      clipBehavior: Clip.antiAlias,
       child: Column(children: children),
     );
   }
@@ -322,42 +278,34 @@ class _PengaturanScreenState extends State<_PengaturanScreenContent>
     required VoidCallback onTap,
   }) {
     return ListTile(
-      leading: Icon(icon, color: color ?? Colors.black87),
+      leading: Icon(icon, color: color ?? _colors.onSurface),
       title: Text(
         title,
         style: GoogleFonts.poppins(
           fontSize: 14,
-          color: color ?? Colors.black87,
+          color: color ?? _colors.onSurface,
         ),
       ),
-      trailing: const Icon(
+      trailing: Icon(
         Icons.arrow_forward_ios,
         size: 14,
-        color: Colors.grey,
+        color: _colors.onSurfaceVariant,
       ),
       onTap: onTap,
     );
   }
 
   Widget _buildDivider() {
-    return const Divider(
+    return Divider(
       height: 1,
       thickness: 1,
       indent: 50,
       endIndent: 20,
-      color: Color(0xFFF0F0F0),
+      color: _colors.outlineVariant.withValues(alpha: .12),
     );
   }
 
-  void _showDevSnackBar(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text("Fitur ini sedang dalam tahap pengembangan!"),
-      ),
-    );
-  }
-
-  void _showDeleteOtpMethodDialog(BuildContext context) {
+  void _openDeleteOtp(BuildContext context) {
     Navigator.push(
       context,
       MaterialPageRoute(

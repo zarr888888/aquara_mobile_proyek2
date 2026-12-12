@@ -42,13 +42,8 @@ extension OmniSearch on ApiService {
         statusCode: 429,
       );
     }
-    final result = await authClient.request(
-      'GET',
-      path,
-      query: query,
-      expectedSession: owner,
-    );
-    if (!session.owns(owner)) {
+    final result = await readContent(path, owner, query: query);
+    if (!session.matches(owner)) {
       return ApiResult.failure(
         ApiFailure(kind: ApiErrorKind.staleSession, message: 'Sesi berubah.'),
       );
@@ -154,7 +149,7 @@ extension OmniSearch on ApiService {
     }
     switch (kind) {
       case ContentKind.pasar:
-        return parsePasarItem(row);
+        return parsePasarItem(row, visitor: !owner.isAuthenticated);
       case ContentKind.forum:
         return parseForumItem(row);
       case ContentKind.berita:

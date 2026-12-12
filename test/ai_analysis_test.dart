@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/home_recovery_fixture.dart';
 import 'services/fake_token_store.dart';
 
 final png = base64Decode(
@@ -89,6 +90,8 @@ void main() {
       session: session,
       baseUrl: Uri.parse('https://backend.test/api'),
       clientFactory: () => MockClient((r) {
+        final home = homeRecoveryResponse(r);
+        if (home != null) return Future.value(home);
         requests.add(r);
         return handler(r);
       }),

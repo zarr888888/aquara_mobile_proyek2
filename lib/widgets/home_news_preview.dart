@@ -20,18 +20,37 @@ List<Map<String, dynamic>> previewPosts(List<dynamic> posts) {
 }
 
 class HomeNewsPreview extends StatelessWidget {
-  const HomeNewsPreview({super.key, required this.api, required this.openPage});
+  const HomeNewsPreview({
+    super.key,
+    required this.api,
+    required this.openPage,
+    this.future,
+    this.retry,
+  }) : assert((future == null) == (retry == null));
+
+  static const guestMessage =
+      'Masuk untuk membaca berita Info Diskanla. Gunakan daftar berita di atas.';
+
   final ApiService api;
   final ValueChanged<Widget> openPage;
+  final Future<ApiResult<List<dynamic>>>? future;
+  final Future<ApiResult<List<dynamic>>> Function()? retry;
   @override
   Widget build(BuildContext context) =>
-      _NewsContent(api: api, openPage: openPage);
+      _NewsContent(api: api, openPage: openPage, future: future, retry: retry);
 }
 
 class _NewsContent extends StatefulWidget {
-  const _NewsContent({required this.api, required this.openPage});
+  const _NewsContent({
+    required this.api,
+    required this.openPage,
+    this.future,
+    this.retry,
+  });
   final ApiService api;
   final ValueChanged<Widget> openPage;
+  final Future<ApiResult<List<dynamic>>>? future;
+  final Future<ApiResult<List<dynamic>>> Function()? retry;
   @override
   State<_NewsContent> createState() => _NewsContentState();
 }
@@ -47,9 +66,11 @@ class _NewsContentState extends State<_NewsContent>
     super.initState();
     // A guest preview has no private content to evict. Its public boundary
     // rebuilds on sign-in; redirecting here would overwrite the new Home.
-    if (!stateSession.hasSession) return;
+    if (widget.future != null || !stateSession.hasSession) return;
     _subscription = stateSession.changes.listen((_) {
-      if (mounted && !sessionActive) SessionNavigation.leave(context);
+      if (mounted && !sessionActive) {
+        SessionNavigation.leave(context, api: widget.api);
+      }
     });
   }
 
@@ -67,17 +88,8 @@ class _NewsContentState extends State<_NewsContent>
           ApiFailure(kind: ApiErrorKind.staleSession, message: 'Sesi berubah.'),
         );
       }
-      if (!owner.isAuthenticated) {
-        return ApiResult.failure(
-          ApiFailure(
-            kind: ApiErrorKind.unauthenticated,
-            message:
-                'Masuk untuk membaca berita Info Diskanla. Gunakan daftar berita di atas.',
-          ),
-        );
-      }
       final result = await widget.api.fetchPosts(expectedSession: owner);
-      if (!sessionActive || !stateSession.owns(owner)) {
+      if (!sessionActive || !stateSession.matches(owner)) {
         return ApiResult.failure(
           ApiFailure(kind: ApiErrorKind.staleSession, message: 'Sesi berubah.'),
         );
@@ -95,8 +107,8 @@ class _NewsContentState extends State<_NewsContent>
 
   @override
   Widget build(BuildContext context) => ReferenceListBuilder(
-    future: _future,
-    retry: _load,
+    future: widget.future ?? _future,
+    retry: widget.retry ?? _load,
     builder: (context, snapshot) {
       if (!sessionActive) return const SizedBox.shrink();
       final posts = previewPosts(snapshot.data ?? []);
@@ -120,6 +132,7 @@ class _NewsContentState extends State<_NewsContent>
                 final image = referenceImage(post) ?? '';
                 final title = post['title'] as String? ?? 'Tanpa judul';
                 return Card(
+                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
                   margin: const EdgeInsets.only(bottom: 12),
                   elevation: 1,
                   surfaceTintColor: Colors.transparent,

@@ -1,16 +1,30 @@
 import '../widgets/samudera_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ai_fisho_screen.dart';
+import '../services/api_service.dart';
+import '../widgets/visitor_access.dart';
 
 class ConsultationScreen extends StatelessWidget {
-  const ConsultationScreen({super.key});
+  const ConsultationScreen({super.key, this.api});
+  final ApiService? api;
 
-  Future<void> _launchURL(String urlString) async {
-    final Uri url = Uri.parse(urlString);
-    if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
-      debugPrint('Gagal membuka link: $urlString');
+  Future<void> _launchURL(
+    BuildContext context,
+    Uri url,
+    String failureMessage,
+  ) async {
+    try {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // A failed platform launch uses the same feedback as a false result.
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(failureMessage)));
     }
   }
 
@@ -88,11 +102,11 @@ class ConsultationScreen extends StatelessWidget {
               icon: Icons.photo_camera_outlined,
               color: const Color(0xFF009FE3),
               onTap: () {
-                Navigator.push(
+                final service = api ?? ApiService();
+                VisitorAccess.open(
                   context,
-                  MaterialPageRoute(
-                    builder: (context) => const AiFishoScreen(),
-                  ),
+                  service,
+                  AiFishoScreen(api: service),
                 );
               },
             ),
@@ -102,13 +116,20 @@ class ConsultationScreen extends StatelessWidget {
             _buildMenuCard(
               context,
               title: "WhatsApp Penyuluh",
-              subtitle: "Chat langsung dengan penyuluh Dinas Perikanan",
+              subtitle: "Hubungi Dinas untuk konsultasi perikanan dan kelautan",
               icon: Icons.chat_rounded,
               asset: 'assets/icons/whatsapp_official.png',
               color: const Color(0xFF8CC63F),
               onTap: () {
                 _launchURL(
-                  'https://wa.me/6285321820026?text=Halo%20Dinas%20Perikanan,%20saya%20ingin%20konsultasi%20mengenai%20tambak%20saya.',
+                  context,
+                  Uri.https('wa.me', '/6289520435270', {
+                    'text':
+                        'Halo, Bapak/Ibu Penyuluh. Saya pengguna SAMUDERA '
+                        'dan ingin berkonsultasi seputar perikanan atau '
+                        'kelautan. Mohon arahannya. Terima kasih.',
+                  }),
+                  'Tautan WhatsApp Penyuluh tidak dapat dibuka.',
                 );
               },
             ),
@@ -123,7 +144,11 @@ class ConsultationScreen extends StatelessWidget {
               asset: 'assets/icons/instagram_official.png',
               color: const Color(0xFFF7941D),
               onTap: () {
-                _launchURL('https://instagram.com/diskanla.indramayu');
+                _launchURL(
+                  context,
+                  Uri.parse('https://instagram.com/diskanla.indramayu'),
+                  'Tautan Instagram Dinas tidak dapat dibuka.',
+                );
               },
             ),
           ],

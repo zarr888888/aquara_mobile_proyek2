@@ -1,5 +1,23 @@
 # Asisten SAMUDERA — Fase 1
 
+## Alur aktif — Pertanyaan Cepat dan panduan Gombyang
+
+Informasi mock-only di catatan historis di bawah tidak lagi menggambarkan alur aktif.
+Pertanyaan Cepat berisi lima pilihan yang dapat digulir. Satu ketukan langsung mengirim
+teks pilihan melalui alur `Kirim` tanpa mengubah draf. Pertanyaan bebas tetap memakai
+`POST /api/asisten/chat` dengan body `message` saja. Keduanya berbagi proteksi sesi,
+pengiriman ganda, validasi, dan cooldown 429. Kolom pesan tetap terpisah dari area gulir.
+
+Laravel menggunakan OpenAI/Groq yang sudah tersedia untuk memilih ID panduan, bukan
+menghasilkan jawaban bebas. Balasan biasa dirender sebagai teks, dan label AI/Simulasi
+mengikuti `is_mock` dari server. Timeout atau hasil provider rusak tidak menghasilkan
+balasan baru maupun retry otomatis. Panduan dan bukti menu aktif ada di
+`C:/laragon/www/aquara_proyek2/docs/Asisten_SAMUDERA.md`.
+
+---
+
+Catatan berikut bersifat historis.
+
 ## Pembaruan presentasi — 26 Oktober 2026
 
 Lima screenshot pengguna dibaca langsung sebagai acuan komposisi, bukan aset atau kemampuan backend. Entry sekarang FAB hanya ketika Beranda aktif, bukan overlay global; tombol konten lama dihapus. Ikon chat existing, #009FE3, 56px, tooltip/semantics Asisten SAMUDERA, elevation 3 dan padding bawah konten 88px; navbar/kamera SOS tidak diubah.

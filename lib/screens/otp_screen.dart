@@ -1,10 +1,12 @@
 import '../widgets/session_boundary.dart';
 import 'dart:async';
+import '../widgets/auth_turnstile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/api_result.dart';
 import '../services/api_service.dart';
 import '../services/auth_cooldown.dart';
+import '../services/whatsapp_number.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
 
@@ -16,25 +18,31 @@ class OtpScreen extends StatelessWidget {
     required this.identifier,
     required this.purpose,
     required this.method,
+    this.registrationChannelLocked = false,
     this.newPassword,
     this.api,
     this.onAuthenticated,
+    this.cooldown,
   });
   final String identifier;
   final OtpPurpose purpose;
   final String method;
+  final bool registrationChannelLocked;
   final String? newPassword;
   final ApiService? api;
   final VoidCallback? onAuthenticated;
+  final AuthCooldown? cooldown;
   @override
   Widget build(BuildContext context) {
     Widget content() => _OtpScreenContent(
       identifier: identifier,
       purpose: purpose,
       method: method,
+      registrationChannelLocked: registrationChannelLocked,
       newPassword: newPassword,
       api: api,
       onAuthenticated: onAuthenticated,
+      cooldown: cooldown ?? AuthCooldown.instance,
     );
     if (purpose != OtpPurpose.contact && purpose != OtpPurpose.delete) {
       return content();
@@ -48,16 +56,20 @@ class _OtpScreenContent extends StatefulWidget {
     required this.identifier,
     required this.purpose,
     required this.method,
+    required this.registrationChannelLocked,
     this.newPassword,
     this.api,
     this.onAuthenticated,
+    required this.cooldown,
   });
   final String identifier;
   final OtpPurpose purpose;
   final String method;
+  final bool registrationChannelLocked;
   final String? newPassword;
   final ApiService? api;
   final VoidCallback? onAuthenticated;
+  final AuthCooldown cooldown;
   @override
   State<_OtpScreenContent> createState() => _OtpScreenState();
 }
@@ -65,6 +77,7 @@ class _OtpScreenContent extends StatefulWidget {
 class _OtpScreenState extends State<_OtpScreenContent> {
   final _form = GlobalKey<FormState>();
   final _otp = TextEditingController();
+  final _currentPassword = TextEditingController();
   late final _identifier = TextEditingController(text: widget.identifier);
   late final ApiService _api = widget.api ?? ApiService();
   late final int _ownerRevision = _api.session.revision;
@@ -72,6 +85,9 @@ class _OtpScreenState extends State<_OtpScreenContent> {
       widget.purpose == OtpPurpose.contact ||
       widget.purpose == OtpPurpose.delete;
   bool get _current => !_private || _ownerRevision == _api.session.revision;
+  bool get _waLogin => widget.purpose == OtpPurpose.login;
+  bool get _waContact =>
+      widget.purpose == OtpPurpose.contact && _method == 'wa';
   late String _method = widget.method;
   bool _busy = false;
   bool _sent = false;
@@ -79,7 +95,7 @@ class _OtpScreenState extends State<_OtpScreenContent> {
   DateTime? _expires;
   String? _message;
   Timer? _timer;
-  int get _wait => AuthCooldown.instance.remaining('otp');
+  int get _wait => widget.cooldown.remaining('otp');
   bool get _expired => _expires != null && !DateTime.now().isBefore(_expires!);
   bool get _canVerify => _sent && !_expired && !_needsNewCode && !_busy;
   @override
@@ -94,18 +110,21 @@ class _OtpScreenState extends State<_OtpScreenContent> {
   void dispose() {
     _timer?.cancel();
     _otp.dispose();
+    _currentPassword.dispose();
     _identifier.dispose();
     super.dispose();
   }
 
   Future<void> _send() async {
     if (_busy || _wait > 0) return;
-    final id = _identifier.text.trim();
-    if (widget.purpose == OtpPurpose.login &&
-        !RegExp(r'^\+?[0-9]{10,15}$').hasMatch(id)) {
-      setState(
-        () => _message = 'Nomor WA wajib 10–15 digit, awalan + opsional.',
-      );
+    if (_waContact && _currentPassword.text.isEmpty) {
+      setState(() => _message = 'Masukkan kata sandi akun untuk mengirim OTP.');
+      return;
+    }
+    final input = _identifier.text.trim();
+    final id = _waLogin ? normalizeWhatsAppNumber(input) : input;
+    if (id == null) {
+      setState(() => _message = 'Masukkan nomor WhatsApp yang valid.');
       return;
     }
     setState(() {
@@ -113,11 +132,40 @@ class _OtpScreenState extends State<_OtpScreenContent> {
       _message = null;
     });
     try {
+      final action = switch (widget.purpose) {
+        OtpPurpose.register => AuthCaptchaAction.registerOtp,
+        OtpPurpose.login => AuthCaptchaAction.loginOtp,
+        OtpPurpose.reset => AuthCaptchaAction.resetOtp,
+        _ => null,
+      };
+      String? captchaToken;
+      if (action != null) {
+        final token = await requestAuthCaptcha(context, action);
+        if (!mounted || !_current) return;
+        if (token == null) {
+          _message = 'Verifikasi keamanan dibatalkan. OTP tidak dikirim.';
+          return;
+        }
+        captchaToken = token.isEmpty ? null : token;
+      }
       final result = await switch (widget.purpose) {
-        OtpPurpose.register => _api.requestRegistrationOtp(id, _method),
-        OtpPurpose.login => _api.sendOtpWa(id),
-        OtpPurpose.reset => _api.requestResetOtp(id, _method),
-        OtpPurpose.contact => _api.requestUbahKontakOtp(id, _method),
+        OtpPurpose.register => _api.requestRegistrationOtp(
+          id,
+          _method,
+          password: widget.newPassword ?? '',
+          captchaToken: captchaToken,
+        ),
+        OtpPurpose.login => _api.sendOtpWa(id, captchaToken: captchaToken),
+        OtpPurpose.reset => _api.requestResetOtp(
+          id,
+          _method,
+          captchaToken: captchaToken,
+        ),
+        OtpPurpose.contact => _api.requestUbahKontakOtp(
+          id,
+          _method,
+          oldPassword: _waContact ? _currentPassword.text : null,
+        ),
         OtpPurpose.delete => _api.requestHapusAkunOtp(_method),
       };
       if (!mounted || !_current) return;
@@ -126,21 +174,28 @@ class _OtpScreenState extends State<_OtpScreenContent> {
         _needsNewCode = false;
         _otp.clear();
         _expires = DateTime.now().add(const Duration(minutes: 5));
-        AuthCooldown.instance.wait('otp', const Duration(seconds: 60));
-        _message = 'Kode dikirim. Berlaku 5 menit. Gunakan kode terbaru.';
+        widget.cooldown.wait('otp', const Duration(seconds: 60));
+        _message = widget.purpose == OtpPurpose.reset
+            ? 'Jika kontak tersimpan sudah terverifikasi, kode dapat dikirim. Gunakan kode terbaru.'
+            : _method == 'wa'
+            ? 'Permintaan kode diterima. Periksa WhatsApp dan gunakan kode terbaru.'
+            : 'Kode dikirim. Berlaku 5 menit. Gunakan kode terbaru.';
       } else {
-        _error(result);
+        _error(result, sending: true);
       }
     } catch (_) {
       if (mounted && _current) {
         _message = 'Tidak dapat mengirim OTP. Silakan coba kembali.';
       }
     } finally {
-      if (mounted && _current) setState(() => _busy = false);
+      if (mounted && _current) {
+        _currentPassword.clear();
+        setState(() => _busy = false);
+      }
     }
   }
 
-  void _error(ApiResult<Object?> result) {
+  void _error(ApiResult<Object?> result, {bool sending = false}) {
     if (result.failure?.kind == ApiErrorKind.unauthenticated) {
       if (widget.purpose == OtpPurpose.contact ||
           widget.purpose == OtpPurpose.delete) {
@@ -153,11 +208,36 @@ class _OtpScreenState extends State<_OtpScreenContent> {
       );
       return;
     }
-    _message = result.statusCode == 401
-        ? 'Kode OTP salah, kedaluwarsa, atau sudah digunakan.'
-        : result.failure?.message ?? 'Verifikasi gagal.';
+    _message =
+        result.failure?.fieldErrors['captcha_token']?.first ??
+        (result.statusCode == 422 &&
+                widget.purpose == OtpPurpose.reset &&
+                result.failure?.fieldErrors.containsKey('new_password') == true
+            ? '${result.failure!.fieldErrors['new_password']!.join(' ')} Kembali untuk mengganti kata sandi.'
+            : sending && result.statusCode == 503
+            ? (_method == 'wa'
+                  ? 'OTP WhatsApp tidak dapat dikirim. Periksa apakah nomor diizinkan untuk pengujian atau coba lagi nanti.'
+                  : 'OTP email tidak dapat dikirim. Silakan coba lagi nanti.')
+            : sending && result.statusCode == 422
+            ? result.failure?.fieldErrors['old_password']?.first ??
+                  result.failure?.fieldErrors['target_contact']?.first ??
+                  result.failure?.fieldErrors['method']?.first ??
+                  result.failure?.fieldErrors['phone']?.first ??
+                  result.failure?.message ??
+                  'Data pengiriman OTP tidak valid.'
+            : result.statusCode == 409 && widget.purpose == OtpPurpose.register
+            ? 'Akun sudah aktif. Silakan masuk.'
+            : result.statusCode == 403 && widget.purpose == OtpPurpose.login
+            ? 'Nomor belum dapat digunakan untuk login WhatsApp. Masuk dengan kata sandi atau daftar dahulu.'
+            : result.statusCode == 401 &&
+                  sending &&
+                  widget.purpose == OtpPurpose.register
+            ? 'Kredensial pendaftaran tidak valid. Kembali dan masuk dengan kata sandi akun tersebut.'
+            : result.statusCode == 401
+            ? 'Kode OTP salah, kedaluwarsa, atau sudah digunakan.'
+            : result.failure?.message ?? 'Verifikasi gagal.');
     if (result.statusCode == 429) {
-      AuthCooldown.instance.record(result, 'otp');
+      widget.cooldown.record(result, 'otp');
       _needsNewCode = true;
       _message =
           '${_message!} Setelah waktu tunggu, minta kode baru sebelum verifikasi.';
@@ -171,9 +251,15 @@ class _OtpScreenState extends State<_OtpScreenContent> {
       _message = null;
     });
     try {
-      final id = _identifier.text.trim();
+      final input = _identifier.text.trim();
+      final id = _waLogin ? normalizeWhatsAppNumber(input)! : input;
       final result = await switch (widget.purpose) {
-        OtpPurpose.register => _api.verifyRegistrationOtp(id, _otp.text),
+        OtpPurpose.register => _api.verifyRegistrationOtp(
+          id,
+          _otp.text,
+          password: widget.newPassword ?? '',
+          method: _method,
+        ),
         OtpPurpose.login => _api.verifyOtpWa(id, _otp.text),
         OtpPurpose.reset => _api.resetPasswordWithOtp(
           id,
@@ -233,7 +319,9 @@ class _OtpScreenState extends State<_OtpScreenContent> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      widget.purpose == OtpPurpose.register
+                      _waLogin
+                          ? 'KIRIM KODE VERIFIKASI MELALUI NOMER WHATSAPP YANG MASIH AKTIF'
+                          : widget.purpose == OtpPurpose.register
                           ? 'Akun belum aktif. Kirim kode untuk menyelesaikan verifikasi registrasi.'
                           : widget.purpose == OtpPurpose.delete
                           ? 'Konfirmasi penghapusan akun dengan OTP.'
@@ -246,9 +334,20 @@ class _OtpScreenState extends State<_OtpScreenContent> {
                             widget.purpose == OtpPurpose.login &&
                             !_sent &&
                             !_busy,
-                        keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(
-                          labelText: 'Email / nomor tujuan atau akun',
+                        keyboardType:
+                            _waLogin ||
+                                !widget.registrationChannelLocked ||
+                                _method == 'wa'
+                            ? TextInputType.phone
+                            : TextInputType.emailAddress,
+                        decoration: InputDecoration(
+                          labelText: _waLogin
+                              ? 'Masukkan nomor WhatsApp yang aktif'
+                              : widget.registrationChannelLocked
+                              ? (_method == 'wa'
+                                    ? 'Nomor WhatsApp tujuan'
+                                    : 'Email tujuan')
+                              : 'Email / nomor tujuan atau akun',
                         ),
                       ),
                     if (widget.purpose == OtpPurpose.register ||
@@ -269,10 +368,27 @@ class _OtpScreenState extends State<_OtpScreenContent> {
                             child: Text('Email'),
                           ),
                         ],
-                        onChanged: _busy || _sent
+                        onChanged:
+                            _busy || _sent || widget.registrationChannelLocked
                             ? null
                             : (v) => setState(() => _method = v!),
                       ),
+                    if (_waContact) ...[
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _currentPassword,
+                        enabled: !_busy,
+                        obscureText: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Kata sandi akun',
+                          helperText:
+                              'Diperlukan setiap kali meminta OTP ke nomor baru.',
+                          helperMaxLines: 2,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _otp,

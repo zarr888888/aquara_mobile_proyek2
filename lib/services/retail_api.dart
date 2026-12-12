@@ -1,3 +1,4 @@
+import '../models/market_order.dart';
 import 'api_result.dart';
 import 'auth_service.dart';
 import 'session_service.dart';
@@ -121,14 +122,35 @@ mixin RetailApi on AuthService {
       'jumlah': quantity,
     },
   );
+  Future<ApiResult<RetailRow>> retailDetail(SessionSnapshot owner, int id) =>
+      _retailById(owner, id);
+
   Future<ApiResult<RetailRow>> retailConfirm(SessionSnapshot owner, int id) =>
-      _retail(owner, 'PUT', 'retail-orders/$id/confirmation', 200, (v) {
-        final row = _readOrder(v);
-        if (row['id'] != id || row['confirmed_at'] == null) {
-          throw const FormatException();
-        }
-        return row;
-      });
+      _retailById(owner, id, action: 'confirmation');
+
+  Future<ApiResult<RetailRow>> markRetailPaid(SessionSnapshot owner, int id) =>
+      _retailById(owner, id, action: 'payment-confirmation');
+
+  Future<ApiResult<RetailRow>> _retailById(
+    SessionSnapshot owner,
+    int id, {
+    String? action,
+  }) => _retail(
+    owner,
+    action == null ? 'GET' : 'PUT',
+    'retail-orders/$id${action == null ? '' : '/$action'}',
+    200,
+    (v) {
+      final row = _readOrder(v);
+      if (row['id'] != id ||
+          (action == 'confirmation' && row['confirmed_at'] == null) ||
+          (action == 'payment-confirmation' &&
+              row['status_bayar'] != marketPaid)) {
+        throw const FormatException();
+      }
+      return row;
+    },
+  );
   Future<ApiResult<({List<RetailRow> rows, int last})>> retailHistory(
     SessionSnapshot owner,
     int page,

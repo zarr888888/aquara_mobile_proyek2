@@ -11,6 +11,8 @@ import 'package:aquara_mobile/screens/catalog_screen.dart';
 import 'package:aquara_mobile/screens/forum_screen.dart';
 import 'package:aquara_mobile/screens/external_info_screen.dart';
 import 'package:aquara_mobile/screens/pre_order_screen.dart';
+import 'package:aquara_mobile/screens/pesanan_screen.dart';
+import 'package:aquara_mobile/screens/retail_screen.dart';
 import 'package:aquara_mobile/screens/ai_fisho_screen.dart';
 import 'package:aquara_mobile/screens/berita_screen.dart';
 import 'package:aquara_mobile/screens/info_dinas_screen.dart';
@@ -18,12 +20,12 @@ import 'package:aquara_mobile/screens/market_price_screen.dart';
 import 'package:aquara_mobile/screens/consultation_screen.dart';
 import 'package:aquara_mobile/screens/semua_komoditas_screen.dart';
 import 'package:aquara_mobile/screens/notifikasi_screen.dart';
-import 'package:aquara_mobile/screens/login_screen.dart';
 import 'package:aquara_mobile/screens/sos_screen.dart';
 import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_service.dart';
 import 'package:aquara_mobile/services/session_service.dart';
 import 'package:aquara_mobile/widgets/home_services.dart';
+import 'package:aquara_mobile/widgets/samudera_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,6 +59,8 @@ void main() {
     bool dark = false,
     double scale = 1,
     Future<XFile?> Function(ImageSource)? picker,
+    int unread = 0,
+    bool appTheme = false,
   }) async {
     SharedPreferences.setMockInitialValues({});
     GoogleFonts.config.allowRuntimeFetching = false;
@@ -76,6 +80,32 @@ void main() {
         session: session,
         clientFactory: () => MockClient((r) async {
           requests.add(r);
+          if (r.url.path.endsWith('/notifications/unread-count')) {
+            return http.Response(
+              jsonEncode({'success': true, 'unread_count': unread}),
+              200,
+            );
+          }
+          if (const [
+            '/api/retail-orders',
+            '/api/pre-order',
+          ].contains(r.url.path)) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'data': [],
+                  'current_page': 1,
+                  'last_page': 1,
+                  'per_page': 20,
+                  'total': 0,
+                  'from': null,
+                  'to': null,
+                },
+              }),
+              200,
+            );
+          }
           return http.Response(
             jsonEncode({'status': 'success', 'data': []}),
             200,
@@ -87,7 +117,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         navigatorObservers: [routes],
-        theme: ThemeData(brightness: dark ? Brightness.dark : Brightness.light),
+        theme: appTheme
+            ? samuderaTheme(dark ? Brightness.dark : Brightness.light)
+            : ThemeData(brightness: dark ? Brightness.dark : Brightness.light),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(scale),
@@ -112,51 +144,119 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final login in [false, true]) {
-    testWidgets(
-      'single Asisten entry guarded login=$login; back preserves home',
-      (tester) async {
-        await mount(tester, login: login);
-        final entry = find.byKey(const Key('home-asisten'));
-        expect(entry, findsOneWidget);
-        final rect = tester.getRect(entry);
-        expect(rect.width, greaterThanOrEqualTo(48));
-        expect(rect.height, greaterThanOrEqualTo(48));
+  for (final (width, scale, columns) in [
+    (360.0, 1.0, 4),
+    (412.0, 1.0, 4),
+    (320.0, 2.0, 2),
+    (1024.0, 1.0, 4),
+  ]) {
+    testWidgets('Home grids fit at $width dp / ${scale}x', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 800);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await mount(tester, login: false, scale: scale, appTheme: true);
+      final grids = find.byType(ServiceGrid);
+      expect(grids, findsNWidgets(2));
+      final firstTileWidths = <double>[];
+      for (var i = 0; i < 2; i++) {
+        final grid = grids.at(i);
+        final tiles = find.descendant(
+          of: grid,
+          matching: find.byType(ServiceTile),
+        );
+        final frames = find.descendant(
+          of: grid,
+          matching: find.byType(ServiceIconFrame),
+        );
+        final top = tester.getTopLeft(frames.first).dy;
+        expect(tiles, findsNWidgets(i == 0 ? 4 : 8));
         expect(
-          rect.bottom,
-          lessThanOrEqualTo(
-            tester.getRect(find.byType(BottomNavigationBar)).top,
+          frames.evaluate().where(
+            (element) =>
+                tester.getTopLeft(find.byWidget(element.widget)).dy == top,
           ),
+          hasLength(columns),
         );
-        expect(
-          rect.overlaps(tester.getRect(find.byKey(const Key('sos-camera')))),
-          isFalse,
-        );
-        await tester.ensureVisible(entry);
-        await tester.pumpAndSettle();
-        await tester.tap(entry);
-        await tester.pumpAndSettle();
-        if (login) {
-          expect(find.byType(AsistenSamuderaScreen), findsOneWidget);
-          expect(find.text(asistenSimulationLabel), findsOneWidget);
-          expect(
-            requests.where((r) => r.url.path == '/api/asisten/chat').length,
-            1,
+        final frameSize = const Size.square(ServiceIconFrame.size);
+        for (var j = 0; j < tiles.evaluate().length; j++) {
+          final tile = tiles.at(j);
+          final service = tester.widget<ServiceTile>(tile).service;
+          final label = find.descendant(
+            of: tile,
+            matching: find.text(service.label),
           );
-          await tester.pageBack();
+          expect(tester.getSize(frames.at(j)), frameSize);
+          final richText = find.descendant(
+            of: label,
+            matching: find.byType(RichText),
+          );
+          final paragraph = tester.widget<RichText>(richText);
+          final painter = TextPainter(
+            text: paragraph.text,
+            textScaler: paragraph.textScaler,
+            textDirection: TextDirection.ltr,
+          )..layout(maxWidth: tester.getSize(richText).width);
+          expect(paragraph.textScaler.scale(12), 12 * scale);
+          expect(
+            tester.getSize(richText).height,
+            greaterThanOrEqualTo(painter.height),
+          );
+          painter.dispose();
+          await Scrollable.ensureVisible(tester.element(tile), alignment: .5);
           await tester.pumpAndSettle();
-          expect(find.byType(HomeScreen), findsOneWidget);
-          expect(find.byType(BottomNavigationBar), findsOneWidget);
-          expect(find.byKey(const Key('support-playback')), findsOneWidget);
-        } else {
-          expect(find.byType(LoginScreen), findsOneWidget);
-          expect(
-            requests.where((r) => r.url.path.contains('asisten')),
-            isEmpty,
-          );
+          expect(tile.hitTestable(), findsOneWidget);
         }
-      },
-    );
+        firstTileWidths.add(tester.getSize(tiles.first).width);
+      }
+      expect(firstTileWidths.first, firstTileWidths.last);
+      if (width > 800) expect(firstTileWidths.first, lessThanOrEqualTo(100));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final login in [false, true]) {
+    testWidgets('single Asisten entry login=$login; back preserves home', (
+      tester,
+    ) async {
+      await mount(tester, login: login);
+      final entry = find.byKey(const Key('home-asisten'));
+      expect(entry, findsOneWidget);
+      final rect = tester.getRect(entry);
+      expect(rect.width, greaterThanOrEqualTo(48));
+      expect(rect.height, greaterThanOrEqualTo(48));
+      expect(
+        rect.bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(BottomNavigationBar)).top),
+      );
+      expect(
+        rect.overlaps(tester.getRect(find.byKey(const Key('sos-camera')))),
+        isFalse,
+      );
+      await tester.ensureVisible(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      if (login) {
+        expect(find.byType(AsistenSamuderaScreen), findsOneWidget);
+        expect(find.text(asistenSimulationLabel), findsOneWidget);
+        expect(
+          requests.where((r) => r.url.path == '/api/asisten/chat').length,
+          1,
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.byType(BottomNavigationBar), findsOneWidget);
+        expect(find.byKey(const Key('support-playback')), findsOneWidget);
+      } else {
+        expect(find.byType(AsistenSamuderaScreen), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(requests.where((r) => r.url.path.contains('asisten')), isEmpty);
+      }
+    });
   }
 
   testWidgets('support pause survives tab removal and return', (tester) async {
@@ -214,17 +314,15 @@ void main() {
         await tester.tapAt(position);
         await tester.tapAt(position);
         await tester.pumpAndSettle();
-        final type = !login && index != 3
-            ? LoginScreen
-            : [
-                AnalysisScreen,
-                PasarScreen,
-                ForumScreen,
-                ConsultationScreen,
-              ][index];
+        final type = [
+          AnalysisScreen,
+          PasarScreen,
+          ForumScreen,
+          ConsultationScreen,
+        ][index];
         expect(find.byType(type), findsOneWidget);
         expect(requests.every((r) => r.method == 'GET'), true);
-        if (login || index == 3) {
+        {
           if (index == 0 || index == 3) {
             await tester.tap(find.byIcon(Icons.arrow_back));
           } else {
@@ -282,19 +380,19 @@ void main() {
           findsOneWidget,
         );
         expect(requests.where((r) => r.method == 'POST'), isEmpty);
-        await tester.scrollUntilVisible(
-          find.text('Kirim laporan'),
-          200,
-          scrollable: find.byType(Scrollable).last,
+        await Scrollable.ensureVisible(
+          tester.element(find.text('Kirim laporan')),
+          alignment: 0.5,
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Kirim laporan'));
         await tester.pumpAndSettle();
         expect(requests.where((r) => r.method == 'POST'), isEmpty);
-        await tester.scrollUntilVisible(
-          find.text('Hapus foto'),
-          -150,
-          scrollable: find.byType(Scrollable).last,
+        await Scrollable.ensureVisible(
+          tester.element(find.text('Hapus foto')),
+          alignment: 0.5,
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Hapus foto'));
         await tester.pumpAndSettle();
         expect(find.text('Hapus foto'), findsNothing);
@@ -346,7 +444,7 @@ void main() {
     await tester.pump();
     await tester.pumpAndSettle();
     expect(picks, 0);
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Login diperlukan'), findsOneWidget);
   });
 
   testWidgets('SOS old account picker result discarded after account change', (
@@ -419,7 +517,7 @@ void main() {
           await mount(tester, login: login, dark: dark, scale: 2);
           expect(find.text('SAMUDERA'), findsOneWidget);
           expect(
-            find.text(login ? 'Hallo, Nelayan ' : 'Selamat datang'),
+            find.text(login ? 'Hallo, Nelayan ' : 'Hallo, Pengunjung'),
             findsOneWidget,
           );
           expect(find.text('Simulasi'), findsNothing);
@@ -443,7 +541,12 @@ void main() {
             all
                 .where((s) => s.group == ServiceGroup.primary)
                 .map((s) => s.label),
-            ['Analisa Usaha', 'Pasar Ikan', 'Katalog Ikan', 'Forum Komunitas'],
+            [
+              'Analisa Usaha',
+              'Pasar Produk',
+              'Katalog Ikan',
+              'Forum Komunitas',
+            ],
           );
           final before = requests.length;
           tester.view.viewInsets = const FakeViewPadding(bottom: 280);
@@ -478,7 +581,7 @@ void main() {
     'external-info-kkp': ExternalInfoScreen,
     'external-info-cuaca': ExternalInfoScreen,
     'external-info-tpi': ExternalInfoScreen,
-    'orders': PreOrderScreen,
+    'orders': PesananScreen,
     'photo': AiFishoScreen,
     'my-forum': ForumScreen,
     'news': BeritaScreen,
@@ -509,7 +612,6 @@ void main() {
         );
         expect(page.runtimeType, entry.value);
         if (page is ForumScreen) expect(page.mine, entry.key == 'my-forum');
-        if (page is PreOrderScreen) expect(page.view, PreOrderView.history);
         // Route wiring test; destination services/guards are covered separately.
         await tester.pumpWidget(const SizedBox());
       },
@@ -520,53 +622,185 @@ void main() {
     testWidgets('notification action uses existing destination login=$login', (
       tester,
     ) async {
-      await mount(tester, login: login);
+      await mount(tester, login: login, unread: 12);
+      if (!login) {
+        expect(find.byTooltip('Notifikasi'), findsNothing);
+        expect(find.byTooltip('Masuk'), findsOneWidget);
+        expect(
+          requests.where((r) => r.url.path.contains('/notifications')),
+          isEmpty,
+        );
+        return;
+      }
       final button = tester.widget<IconButton>(
         find.byWidgetPredicate(
           (widget) =>
               widget is IconButton &&
-              widget.tooltip == (login ? 'Notifikasi' : 'Login'),
+              widget.tooltip ==
+                  (login ? 'Notifikasi' : 'Notifikasi (login diperlukan)'),
         ),
       );
+      final badge = button.icon as Badge;
+      expect(badge.isLabelVisible, login);
+      if (!login) {
+        expect(button.onPressed, isNull);
+        expect(
+          requests.where((r) => r.url.path.contains('/notifications')),
+          isEmpty,
+        );
+        expect(routes.pushed, hasLength(1));
+        return;
+      }
+      expect((badge.label as Text).data, '9+');
       button.onPressed!();
       button.onPressed!();
       expect(routes.pushed.length, 2);
       final route = routes.pushed.last as MaterialPageRoute<void>;
       expect(
         route.builder(tester.element(find.byType(HomeScreen))).runtimeType,
-        login ? NotifikasiScreen : LoginScreen,
+        NotifikasiScreen,
       );
       await tester.pumpWidget(const SizedBox());
     });
   }
 
-  testWidgets(
-    'both catalog entries share registry and guard; empty market retains history',
-    (tester) async {
-      await mount(tester);
-      final button = tester.widget<TextButton>(
-        find.widgetWithText(TextButton, 'Lihat semua'),
-      );
-      final tile = tester.widget<InkWell>(
-        find.byKey(const ValueKey('service-all')),
-      );
-      button.onPressed!();
-      tile.onTap!();
-      button.onPressed!();
-      expect(routes.pushed.length, 2);
+  testWidgets('both catalog entries share registry and guard', (tester) async {
+    await mount(tester);
+    final button = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, 'Lihat semua'),
+    );
+    final tile = tester.widget<InkWell>(
+      find.byKey(const ValueKey('service-all')),
+    );
+    button.onPressed!();
+    tile.onTap!();
+    button.onPressed!();
+    expect(routes.pushed.length, 2);
+    await tester.pumpAndSettle();
+    expect(find.byType(ServiceCatalogScreen), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('both catalog entry taps show secondary icon frames', (
+    tester,
+  ) async {
+    await mount(tester, login: false);
+    for (final entry in [
+      find.text('Lihat semua'),
+      find.byKey(const ValueKey('service-all')),
+    ]) {
+      await Scrollable.ensureVisible(tester.element(entry), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(find.byType(ServiceCatalogScreen), findsOneWidget);
+      final frames = tester.widgetList<ServiceIconFrame>(
+        find.byType(ServiceIconFrame),
+      );
+      expect(frames, hasLength(17));
+      expect(frames.every((frame) => !frame.usePastel), isTrue);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      tester
-          .widget<InkWell>(find.byKey(const ValueKey('service-market')))
-          .onTap!();
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Riwayat pre-order'), findsOneWidget);
-      await tester.tap(find.byTooltip('Riwayat pre-order'));
-      await tester.pumpAndSettle();
-      expect(find.byType(PreOrderScreen), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final fromMarket in [false, true]) {
+    testWidgets(
+      'Pesanan choices and back stack from ${fromMarket ? 'Pasar' : 'Beranda'}',
+      (tester) async {
+        await mount(tester);
+        final entry = find.byKey(
+          ValueKey(fromMarket ? 'service-market' : 'service-orders'),
+        );
+        await tester.ensureVisible(entry);
+        await tester.pumpAndSettle();
+        if (!fromMarket) {
+          expect(
+            find.descendant(of: entry, matching: find.text('Pesanan')),
+            findsOneWidget,
+          );
+        }
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+        if (fromMarket) {
+          final button = find.byTooltip('Pesanan');
+          expect(
+            find.descendant(
+              of: button,
+              matching: find.byIcon(Icons.receipt_long),
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+        }
+        expect(find.byType(PesananScreen), findsOneWidget);
+        expect(find.widgetWithText(AppBar, 'Pesanan'), findsOneWidget);
+        expect(
+          requests.where(
+            (r) =>
+                ['/api/pre-order', '/api/retail-orders'].contains(r.url.path),
+          ),
+          isEmpty,
+        );
+
+        await tester.tap(find.text('Pesanan Grosir'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<PreOrderScreen>(find.byType(PreOrderScreen)).view,
+          PreOrderView.history,
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(PesananScreen), findsOneWidget);
+        await tester.tap(find.text('Pesanan Eceran'));
+        await tester.pumpAndSettle();
+        final retail = tester.widget<RetailScreen>(find.byType(RetailScreen));
+        expect(retail.orderId, isNull);
+        expect(retail.product, isNull);
+        final reads = requests.where(
+          (r) => ['/api/pre-order', '/api/retail-orders'].contains(r.url.path),
+        );
+        expect(reads.map((r) => '${r.method} ${r.url.path}'), [
+          'GET /api/pre-order',
+          'GET /api/retail-orders',
+        ]);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(PesananScreen), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(fromMarket ? PasarScreen : HomeScreen),
+          findsOneWidget,
+        );
+        expect(find.byType(PesananScreen), findsNothing);
+      },
+    );
+  }
+
+  testWidgets('Pesanan shortcut opens public menu and gates order history', (
+    tester,
+  ) async {
+    await mount(tester, login: false);
+    final entry = find.byKey(const ValueKey('service-orders'));
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(PesananScreen), findsOneWidget);
+    await tester.tap(find.text('Pesanan Grosir'));
+    await tester.pumpAndSettle();
+    expect(find.text('Login diperlukan'), findsOneWidget);
+    expect(
+      requests.where(
+        (r) => ['/api/pre-order', '/api/retail-orders'].contains(r.url.path),
+      ),
+      isEmpty,
+    );
+  });
 }

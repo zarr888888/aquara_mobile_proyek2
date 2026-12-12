@@ -1,4 +1,68 @@
+## Revisi Login dan Beranda Mobile — 11 Desember 2026
+- [x] Hapus opsi Ingat saya dan pulihkan penyimpanan sesi kata sandi via Secure Storage; pertahankan Login Pengunjung, Informasi Pribadi, serta kartu Berita & Wawasan.
+- [x] Ubah atribusi header, tambahkan Geser pada daftar layanan, dan warnai kartu Panduan Aplikasi. Lulus 142 tes Flutter terarah; APK debug dipasang sebagai update pada SAMUDERA_UJI_12GB (`emulator-5554`).
+- [ ] Uji dengan akun demo di emulator: login kata sandi, force-stop dan validasi sesi, logout lalu buka ulang, cek Informasi Pribadi dan tampilan tema gelap.
+
+## Pembaruan Mobile — 11 Desember 2026
+- [x] Tambahkan Ingat saya untuk login kata sandi, warna kartu artikel Beranda, dan Informasi Pribadi baca saja dari profil privat existing. Lulus 126 tes Flutter terarah.
+- [x] Pasang APK debug sebagai update di SAMUDERA_UJI_12GB (`emulator-5554`); cek checkbox, artikel dan detail sebagai Pengunjung, serta penjagaan akses Profil Pengunjung.
+- [ ] Uji end-to-end profil WA saja, email saja, dan keduanya termasuk pergantian akun; cek Beranda pengguna login di tema terang/gelap. Skenario dua pilihan Ingat saya digantikan oleh revisi di atas.
+
+## Pendaftaran OTP per kanal
+- [x] Bedakan isian wajib WA/Email, format nomor, kontak terdaftar, dan kegagalan kirim; pertahankan kelanjutan akun pending lewat Login.
+- [x] Gunakan kontak kanal terpilih pada OTP Daftar dan instruksi khusus pada Masuk dengan WhatsApp.
+- [ ] Uji penerimaan OTP nyata di emulator dengan kontak yang diizinkan.
+
+# Autentikasi lokal/demo
+
+- [x] Perbaiki Login, Daftar dan Reset pada repo aktif; lihat `C:/laragon/www/aquara_proyek2/docs/MOBILE_AUTH_DEMO.md`.
+- [ ] Uji nyata WhatsApp dan Google setelah konfigurasi demo serta izin penerima tersedia.
+
 # TODO.md - SAMUDERA Task Backlog (Flutter Mobile)
+
+## Login Pengunjung, Gombyang AI, dan Turnstile lokal
+- [x] Dari Login, `Jelajahi Layanan Pengunjung` memilih tab Beranda tanpa autentikasi, memakai Beranda yang sudah ada atau menjadikannya rute utama. Aksi privat tidak diputar ulang.
+- [x] Tanya Gombyang Pengunjung memakai provider backend untuk memilih panduan publik tanpa menyimpan riwayat; jika AI gagal, tidak menampilkan simulasi. Dua pertanyaan uji lewat API lokal mendapat respons non-simulasi.
+- [ ] Uji pemuatan widget dari semua alur pada APK terbaru dan selesaikan sekali Login Turnstile dengan akun uji lokal. Pemeriksaan URL aksi via PAC/proxy dengan TLS aktif dan tes verifikasi server bukan bukti login end-to-end.
+
+## Muat Ulang Beranda dan Konfirmasi Keluar Android
+- [x] Tarik dari atas Beranda untuk memuat ulang ikan, berita, dan badge notifikasi dengan akses sesi yang sama; pertahankan data yang masih berlaku jika permintaan gagal.
+- [x] Back dari tab utama lain kembali ke Beranda. Panel konfirmasi dari Beranda menutup aplikasi tanpa logout hanya setelah pengguna memilih **Ya, Keluar**.
+
+## Pesanan Eceran dan Grosir — Expo
+- [x] Satukan shortcut Beranda dan ikon struk Pasar ke pemilih Pesanan; pertahankan riwayat terpisah dan gunakan refresh langsung di header Pasar.
+- [x] Tautan inbox ke detail sesuai jenis/ID, label riwayat Pesanan Masuk, dan kontak WhatsApp penjual khusus detail pembeli.
+- [x] Ganti ekspor PDF di detail Eceran dan Grosir dengan Cetak Struk/Nota ESC/POS via Bluetooth Classic Android, pilihan printer tersimpan, ukuran 58/80 mm, dan Cetak Tes.
+- [ ] Verifikasi dua akun di emulator pada API pengembangan dan uji Cetak Tes serta nota Eceran/Grosir di HP Android dengan printer SPP fisik. Data terkirim bukan konfirmasi bahwa kertas tercetak.
+
+## Inbox Notifikasi SAMUDERA
+- [x] Badge dan jumlah server, detail pesan, tautan Pasar/Forum berdasarkan ID, status baca satu/semua, dan akses khusus sesi login.
+- [x] Tes Flutter terarah: 96 lulus, termasuk Notifikasi, Beranda, Omni-Search dan sesi.
+- [x] Tujuan Forum dari Notifikasi memakai kartu Forum Komunitas dan aksi yang sama. Validasi Flutter terarah: 174 tes lulus, termasuk paritas kartu, suka/batal suka, kirim komentar, panggilan berbagi, kembali ke notifikasi, konten tidak tersedia, dan tujuan Pasar. Analyzer: 0 error, 2 warning, 35 info.
+- [ ] Uji emulator dengan versi debug dan dua akun pada backend lokal setelah migrasi disetujui.
+
+## Moderasi Pasar dan Forum
+- [x] Notifikasi moderasi tampil sebagai teks biasa dengan waktu, dimuat ulang saat resume, dan tidak membuka postingan yang dihapus.
+- [x] Tes Flutter terarah (199 tes) lulus; analyzer proyek tanpa error, 37 diagnostik di luar dua file Dart yang diubah.
+- [ ] Uji dengan backend lokal setelah migrasi, dua akun di emulator, dan satu APK lama.
+
+## Form SOS Bahari — revisi Dinas
+- [x] GPS mengisi perkiraan alamat hanya pada kolom lokasi kosong yang belum diedit sejak pencarian dimulai. Hasil lama diabaikan; alamat opsional tidak menahan pengiriman. Tes terarah SOS dan Beranda: 128 lulus, termasuk koreksi dan payload saat tombol ditekan.
+- [ ] Verifikasi hasil reverse geocoding di perangkat, termasuk lokasi pesisir tanpa alamat.
+- [x] Formulir satu halaman: petunjuk, judul/kategori, lokasi manual dan GPS opt-in, pratinjau foto, privasi, dan pernyataan sebelum kirim. Riwayat, status, bukti dan ulasan dipertahankan.
+- [x] 115 tes Flutter lulus (`sos_test.dart`, `sos_closure_test.dart`, `home_2d_test.dart`), termasuk GPS ditolak/dimatikan, pratinjau kamera/galeri, pernyataan dan pencegahan kirim ganda. Analyzer pada enam file Dart terkait bersih.
+- [ ] Uji GPS, foto privat dan alur lengkap di emulator dengan backend serta akun Cloudinary khusus uji.
+
+## SOS Bahari — detail status pelapor
+- [x] Riwayat Saya, detail yang sama dari riwayat dan konfirmasi, waktu/status tercatat, catatan/bukti tindak lanjut serta satu ulasan setelah Selesai.
+- [x] Formulir, peringatan dan pintasan kamera/galeri tetap tidak mengirim otomatis. Detail lama tidak mengarang waktu perubahan.
+- [x] `sos_test.dart`, `sos_closure_test.dart`, dan `home_2d_test.dart`: 114 tes lulus; analyzer pada file SOS yang diubah tidak menemukan masalah.
+- [ ] Uji penerimaan Flutter dan panel dengan backend lokal yang sudah dimigrasikan dan Cloudinary khusus uji.
+
+## Revisi Katalog Ikan — 29 November 2026
+- [x] Katalog langsung menampilkan Ensiklopedia; tab, permintaan data Bursa Stok, dan chat khusus tab dihapus. Kartu ikan dari backend memakai panel biru dengan nama putih dan aksi **Lihat Detail**. Kode bottom sheet tetap identik.
+- [x] `dart format` lulus, 185 tes terarah dan 799 tes suite penuh lulus. `flutter analyze --no-pub`: 39 diagnostik existing (2 warning, 37 info), turun dari 43, tanpa error atau diagnostik baru.
+- [ ] Cek visual Katalog dan detail pada emulator/perangkat dengan backend uji; validasi lokal di atas memakai widget test.
 
 - [x] Gombyang: tombol Beranda, avatar dan label per balasan; 104 tes terarah lulus. Ketuk kedua sisi tombol pada emulator SAMUDERA_UJI_LOCAL membuka chat yang sama (data uji lokal).
 

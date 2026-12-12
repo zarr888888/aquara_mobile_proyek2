@@ -22,7 +22,7 @@ class BeritaDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      SessionBoundary(api: api, builder: _buildContent);
+      SessionBoundary(api: api, private: false, builder: _buildContent);
 
   Widget _buildContent(BuildContext context) {
     return Scaffold(

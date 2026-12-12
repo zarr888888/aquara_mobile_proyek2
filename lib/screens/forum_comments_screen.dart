@@ -4,6 +4,7 @@ import '../services/api_result.dart';
 import '../services/api_service.dart';
 import '../services/session_service.dart';
 import '../widgets/session_boundary.dart';
+import '../widgets/visitor_access.dart';
 import '../widgets/profile_identity.dart';
 import '../widgets/profile_cooldown_state.dart';
 
@@ -18,6 +19,7 @@ class ForumCommentsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SessionBoundary(
     api: api,
+    private: false,
     builder: (_) => _Comments(api: api, postId: postId),
   );
 }
@@ -55,10 +57,11 @@ class _CommentsState extends State<_Comments>
   bool _sending = false, _uncertain = false;
   String? _message, _contentError;
   bool get _active =>
-      sessionActive && _owner != null && stateSession.owns(_owner!);
+      sessionActive && _owner != null && stateSession.matches(_owner!);
   bool get _blocked => !_active || profileWait > 0 || _uncertain;
   bool _owns(Map item) =>
       _active &&
+      stateSession.hasSession &&
       item['user_id'] == int.tryParse(stateSession.metadata['user_id'] ?? '');
 
   void _invalidateReads() {
@@ -101,7 +104,7 @@ class _CommentsState extends State<_Comments>
 
   Future<void> _open() async {
     final owner = await stateSession.snapshot();
-    if (!sessionActive || !stateSession.owns(owner)) return;
+    if (!sessionActive || !stateSession.matches(owner)) return;
     _owner = owner;
     await _load();
   }
@@ -225,6 +228,10 @@ class _CommentsState extends State<_Comments>
   }
 
   Future<void> _send() async {
+    if (!stateSession.hasSession) {
+      await VisitorAccess.require(context, widget.api);
+      return;
+    }
     if (_blocked || _sending || _mutations.isNotEmpty) return;
     if (_draft.text.trim().isEmpty || _draft.text.runes.length > 5000) {
       setState(() => _contentError = 'Isi wajib, maksimal 5000 karakter.');
@@ -289,6 +296,10 @@ class _CommentsState extends State<_Comments>
   }
 
   Future<void> _like(Map<String, dynamic> item) async {
+    if (!stateSession.hasSession) {
+      await VisitorAccess.require(context, widget.api);
+      return;
+    }
     final id = item['id'] as int;
     if (_blocked || _sending || !_mutations.add(id)) return;
     _invalidateReads();
@@ -404,13 +415,15 @@ class _CommentsState extends State<_Comments>
                   TextButton(
                     onPressed: disabled
                         ? null
-                        : () => setState(() {
-                            _editing = null;
-                            _replyTo = item['parent_id'] ?? id;
-                            _draft.clear();
-                            _contentError = null;
-                            _showEditor();
-                          }),
+                        : () => !stateSession.hasSession
+                              ? VisitorAccess.require(context, widget.api)
+                              : setState(() {
+                                  _editing = null;
+                                  _replyTo = item['parent_id'] ?? id;
+                                  _draft.clear();
+                                  _contentError = null;
+                                  _showEditor();
+                                }),
                     child: const Text('Balas'),
                   ),
                   if (_owns(item)) ...[
@@ -500,6 +513,11 @@ class _CommentsState extends State<_Comments>
           ),
           TextField(
             controller: _draft,
+            canRequestFocus: stateSession.hasSession,
+            readOnly: !stateSession.hasSession,
+            onTap: stateSession.hasSession
+                ? null
+                : () => VisitorAccess.require(context, widget.api),
             enabled: !_sending,
             minLines: 2,
             maxLines: 6,

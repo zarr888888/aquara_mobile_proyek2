@@ -417,6 +417,49 @@ void main() {
     },
   );
 
+  testWidgets('Cuaca: retry dan atribusi model saat beralih lokasi', (
+    tester,
+  ) async {
+    await widgetSetup(tester);
+    handler = (_) async =>
+        http.Response('{"data":{"status":"unavailable"}}', 503);
+    await mount(tester, ExternalInfoKind.cuaca);
+    await tester.pumpAndSettle();
+    expect(find.text('Layanan cuaca tidak tersedia.'), findsOneWidget);
+    handler = (request) async {
+      final code = request.url.queryParameters['kode']!;
+      final body = jsonDecode(forecast(code).body);
+      body['data']['source'] = 'Open-Meteo';
+      body['data']['models'] = [
+        'Gelombang: ECMWF WAM',
+        'Cuaca dan angin: DWD ICON Global',
+      ];
+      body['data']['items'][1]['suhu_c'] = code == 'XJ021' ? 28.5 : 27.1;
+      return http.Response(jsonEncode(body), 200);
+    };
+    await tester.tap(find.text('Coba lagi'));
+    await tester.pumpAndSettle();
+    expect(find.text('27,1°C'), findsOneWidget);
+    await tester.tap(find.text('Eretan'));
+    await tester.pumpAndSettle();
+    expect(find.text('27,1°C'), findsNothing);
+    expect(find.text('28,5°C'), findsOneWidget);
+    expect(find.text('Sumber: BMKG'), findsNothing);
+    expect(find.text('Sumber: Open-Meteo'), findsOneWidget);
+    expect(
+      find.textContaining('Estimasi model Open-Meteo di sekitar pelabuhan'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('DWD ICON Global'), findsOneWidget);
+    expect(find.text('Prakiraan 18/10/2026 15:00 WIB'), findsOneWidget);
+    expect(sent.map((r) => r.url.query), [
+      'kode=XJ022',
+      'kode=XJ022',
+      'kode=XJ021',
+    ]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Cuaca: dua awan putih hanya untuk Berawan dan Berawan Tebal', (
     tester,
   ) async {
@@ -746,7 +789,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         for (final label in [
-          'Pasar Ikan',
+          'Pasar Produk',
           'Analisa Usaha',
           'Forum Komunitas',
           'Katalog Ikan',

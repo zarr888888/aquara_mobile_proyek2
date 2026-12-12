@@ -174,6 +174,16 @@ void main() {
           expect(find.text('25 Oct 2026'), findsOneWidget);
           for (var id = 1; id <= 3; id++) {
             final card = find.byKey(ValueKey('news-preview-$id'));
+            final articleCard = find.ancestor(
+              of: card,
+              matching: find.byType(Card),
+            );
+            final colors = Theme.of(tester.element(card)).colorScheme;
+            expect(
+              tester.widget<Card>(articleCard).color,
+              colors.surfaceContainerHigh,
+            );
+            expect(colors.surfaceContainerHigh, isNot(colors.surface));
             final thumbnail = find.descendant(
               of: card,
               matching: find.byType(ClipRRect),
@@ -266,9 +276,9 @@ void main() {
         await api.session.invalidate(await api.session.snapshot());
         await tester.pumpAndSettle();
         expect(find.byType(AnalysisScreen), findsNothing);
-        expect(find.byType(LoginScreen), findsOneWidget);
+        expect(find.text('Hallo, Pengunjung'), findsOneWidget);
         expect(
-          Navigator.of(tester.element(find.byType(LoginScreen))).canPop(),
+          Navigator.of(tester.element(find.text('Hallo, Pengunjung'))).canPop(),
           isFalse,
         );
         await tester.pumpWidget(const SizedBox());

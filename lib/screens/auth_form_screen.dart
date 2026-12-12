@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../widgets/samudera_branding.dart';
-import '../widgets/home_services.dart';
-import 'perizinan_screen.dart';
+import '../widgets/auth_turnstile.dart';
 import '../services/api_result.dart';
 import '../services/api_service.dart';
+import '../services/mobile_password.dart';
 import '../services/auth_cooldown.dart';
+import '../services/whatsapp_number.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
 import 'register_screen.dart';
@@ -37,6 +38,8 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
   late final ApiService _api = widget.api ?? ApiService();
   bool _busy = false;
   bool _hidden = true;
+  bool _linkGoogle = false;
+  bool _googleCollision = false;
   String _method = 'wa';
   String? _message;
   Timer? _timer;
@@ -75,37 +78,20 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
     );
   }
 
-  void _explorePublicServices() {
+  void _exploreVisitorHome() {
     if (_busy || ModalRoute.of(context)?.isCurrent != true) return;
     FocusScope.of(context).unfocus();
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (catalogContext) => ServiceCatalogScreen.public(
-          services: [
-            HomeService.perizinan(
-              onTap: () {
-                if (ModalRoute.of(catalogContext)?.isCurrent != true) return;
-                Navigator.push(
-                  catalogContext,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const PerizinanScreen(),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
+    HomeScreen.openVisitorHome(context, _api);
   }
 
   void _failure(ApiResult<Object?> result, {bool passwordLogin = false}) {
     AuthCooldown.instance.record(result, 'auth');
     _errors = result.failure?.fieldErrors ?? {};
-    _message = passwordLogin && result.statusCode == 401
-        ? 'Email/nomor HP atau kata sandi salah.'
-        : result.failure?.message ?? 'Permintaan gagal.';
+    _message =
+        _errors['captcha_token']?.first ??
+        (passwordLogin && result.statusCode == 401
+            ? 'Email/nomor HP atau kata sandi salah.'
+            : result.failure?.message ?? 'Permintaan gagal.');
     _form.currentState?.validate();
   }
 
@@ -121,7 +107,9 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
         builder: (_) => OtpScreen(
           identifier: identifier,
           purpose: purpose,
-          method: _method,
+          method: purpose == OtpPurpose.register && identifier.contains('@')
+              ? 'email'
+              : _method,
           newPassword: password,
           api: _api,
           onAuthenticated: widget.onAuthenticated,
@@ -146,15 +134,23 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
           password: _password.text,
         );
       } else if (_register) {
+        final method = _method;
+        final email = _email.text.trim();
+        final phone = normalizeWhatsAppNumber(_phone.text) ?? '';
+        final token = await _captcha(AuthCaptchaAction.register);
+        if (!mounted || token == null) return;
         final result = await _api.registerUser(
           _name.text.trim(),
-          _email.text.trim(),
-          _phone.text.trim(),
+          email,
+          phone,
           _password.text,
+          method: method,
+          captchaToken: token.isEmpty ? null : token,
         );
         if (!mounted) return;
         if (result.isSuccess) {
-          final identifier = _phone.text.trim();
+          final identifier = method == 'email' ? email : phone;
+          final password = _password.text;
           _password.clear();
           Navigator.pushReplacement(
             context,
@@ -162,7 +158,9 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
               builder: (_) => OtpScreen(
                 identifier: identifier,
                 purpose: OtpPurpose.register,
-                method: _method,
+                method: method,
+                registrationChannelLocked: true,
+                newPassword: password,
                 api: _api,
                 onAuthenticated: widget.onAuthenticated,
               ),
@@ -173,12 +171,27 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
         }
       } else {
         final id = _email.text.trim();
-        final result = await _api.loginUser(id, _password.text);
+        final password = _password.text;
+        final token = _linkGoogle
+            ? null
+            : await _captcha(AuthCaptchaAction.login);
+        if (!mounted || (!_linkGoogle && token == null)) return;
+        final result = _linkGoogle
+            ? await _api.linkGoogle(
+                id,
+                password,
+                captcha: () => _captcha(AuthCaptchaAction.googleLink),
+              )
+            : await _api.loginUser(
+                id,
+                password,
+                captchaToken: token!.isEmpty ? null : token,
+              );
         if (!mounted) return;
         if (result.isSuccess) {
           _authenticated();
-        } else if (result.statusCode == 403) {
-          await _openOtp(OtpPurpose.register, id);
+        } else if (!_linkGoogle && result.statusCode == 403) {
+          await _openOtp(OtpPurpose.register, id, password: password);
         } else {
           _failure(result, passwordLogin: true);
         }
@@ -192,6 +205,16 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
     }
   }
 
+  Future<String?> _captcha(AuthCaptchaAction action) async {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return null;
+    final token = await requestAuthCaptcha(context, action);
+    if (!mounted) return null;
+    if (token == null) {
+      _message = 'Verifikasi keamanan dibatalkan. Silakan coba lagi.';
+    }
+    return token;
+  }
+
   Future<void> _google() async {
     if (_busy || _wait > 0) return;
     setState(() {
@@ -199,10 +222,32 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
       _message = null;
     });
     try {
-      final result = await _api.loginWithGoogle();
+      final result = await _api.loginWithGoogle(
+        captcha: () => _captcha(AuthCaptchaAction.googleLogin),
+      );
       if (!mounted) return;
       if (result.isSuccess) {
         _authenticated();
+      } else if (result.statusCode == 409) {
+        _message =
+            'Email Google cocok dengan akun yang sudah ada. Masuk seperti biasa, atau pilih Tautkan Google dengan kata sandi akun lama.';
+        if (_register) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(_message!)));
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => AuthFormScreen(
+                mode: AuthFormMode.login,
+                api: _api,
+                onAuthenticated: widget.onAuthenticated,
+              ),
+            ),
+          );
+        } else {
+          _googleCollision = true;
+        }
       } else {
         _failure(result);
       }
@@ -214,7 +259,55 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
   String? _server(String key) => _errors[key]?.join(' ');
   bool _validEmail(String v) =>
       v.length <= 255 && RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v);
-  bool _validPhone(String v) => RegExp(r'^\+?[0-9]{10,15}$').hasMatch(v);
+  bool _validPhone(String v) => RegExp(
+    r'^\+?[0-9]{10,15}$',
+  ).hasMatch(v.replaceAll(RegExp(r'[ ()-]'), ''));
+
+  Widget _passwordChecklist(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _password,
+    builder: (context, value, _) {
+      final met = value.text.runes.length >= 15;
+      final colors = Theme.of(context).colorScheme;
+      return Container(
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Panduan kata sandi',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Semantics(
+              checked: met,
+              child: Row(
+                children: [
+                  Icon(
+                    met
+                        ? Icons.check_circle_outline
+                        : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: met ? colors.primary : colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Text('Minimal 15 karakter')),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Anjuran: gunakan frasa sandi yang panjang dan unik. Spasi diperbolehkan.',
+            ),
+          ],
+        ),
+      );
+    },
+  );
 
   static const _blue = Color(0xFF009FE3);
   static const _green = Color(0xFF8CC63F);
@@ -259,7 +352,11 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
         filledButtonTheme: FilledButtonThemeData(
           style: FilledButton.styleFrom(
             backgroundColor: _register ? _green : _blue,
-            foregroundColor: Colors.white,
+            foregroundColor: theme.brightness == Brightness.dark
+                ? (_register
+                      ? theme.colorScheme.onSecondary
+                      : theme.colorScheme.onPrimary)
+                : Colors.white,
             minimumSize: const Size(0, 55),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             shape: RoundedRectangleBorder(
@@ -374,15 +471,32 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
                   : Icon(
                       _register ? Icons.email_outlined : Icons.person_outline,
                     ),
-              labelText: _register ? 'Email (opsional)' : 'Email / nomor HP',
+              labelText: !_register
+                  ? 'Email / nomor HP'
+                  : _method == 'email'
+                  ? 'Email'
+                  : 'Email (opsional)',
             ),
             validator: (v) {
               final value = (v ?? '').trim();
-              if (_register && value.isEmpty) {
-                return _server('email');
+              if (_register) {
+                return _server('email') ??
+                    (value.isEmpty
+                        ? (_method == 'email'
+                              ? 'Isi email untuk menerima OTP.'
+                              : null)
+                        : (!_validEmail(value)
+                              ? 'Masukkan alamat email yang valid.'
+                              : null));
               }
               return _server(_register ? 'email' : 'login_id') ??
-                  (_validEmail(value) || (!_register && _validPhone(value))
+                  (_validEmail(value) ||
+                          (!_register &&
+                              (_validPhone(value) ||
+                                  (!_reset &&
+                                      value.isNotEmpty &&
+                                      value.length <= 255 &&
+                                      !value.contains('@'))))
                       ? null
                       : 'Masukkan email atau nomor HP yang valid.');
             },
@@ -393,15 +507,21 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
               controller: _phone,
               enabled: !_busy,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Nomor WhatsApp',
-                prefixIcon: Icon(Icons.phone_android),
+              decoration: InputDecoration(
+                labelText: _method == 'wa'
+                    ? 'Nomor WhatsApp'
+                    : 'Nomor WhatsApp (opsional)',
+                prefixIcon: const Icon(Icons.phone_android),
               ),
               validator: (v) =>
                   _server('phone') ??
-                  (_validPhone((v ?? '').trim()) && v!.trim().length <= 15
-                      ? null
-                      : 'Nomor WA 10–15 karakter, format konsisten.'),
+                  ((v ?? '').trim().isEmpty
+                      ? (_method == 'wa'
+                            ? 'Isi nomor WhatsApp untuk menerima OTP.'
+                            : null)
+                      : (normalizeWhatsAppNumber(v!) == null
+                            ? 'Masukkan nomor WhatsApp yang valid.'
+                            : null)),
             ),
           if (_register) const SizedBox(height: 16),
           TextFormField(
@@ -429,19 +549,35 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
             validator: (v) {
               final value = v ?? '';
               return _server(_reset ? 'new_password' : 'password') ??
-                  (value.length <
-                              (_reset
-                                  ? 12
-                                  : _register
-                                  ? 6
-                                  : 1) ||
-                          (_reset && value.length > 128)
-                      ? (_reset
-                            ? 'Password baru harus 12–128 karakter.'
-                            : 'Kata sandi tidak valid (daftar minimal 6 karakter).')
-                      : null);
+                  (_register || _reset
+                      ? mobilePasswordError(value)
+                      : (value.isEmpty ? 'Masukkan kata sandi.' : null));
             },
           ),
+          if (_register || _reset) _passwordChecklist(context),
+          if (!_register && !_reset) ...[
+            const SizedBox(height: 8),
+            const Text('Tip: gunakan frasa sandi panjang dan unik.'),
+            if (_linkGoogle)
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                        _linkGoogle = false;
+                        _message = null;
+                      }),
+                child: const Text('Masuk biasa tanpa menautkan'),
+              ),
+            if (!_linkGoogle && _googleCollision)
+              TextButton(
+                onPressed: disabled
+                    ? null
+                    : () => setState(() => _linkGoogle = true),
+                child: const Text(
+                  'Gunakan kata sandi lama untuk menautkan Google',
+                ),
+              ),
+          ],
           const SizedBox(height: 16),
           if (_register || _reset)
             DropdownButtonFormField<String>(
@@ -457,11 +593,16 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
                 DropdownMenuItem(value: 'wa', child: Text('WhatsApp')),
                 DropdownMenuItem(value: 'email', child: Text('Email')),
               ],
-              onChanged: _busy ? null : (v) => setState(() => _method = v!),
-              validator: (_) =>
-                  _register && _method == 'email' && _email.text.trim().isEmpty
-                  ? 'Isi email untuk kanal email.'
-                  : null,
+              onChanged: _busy
+                  ? null
+                  : (v) => setState(() {
+                      _method = v!;
+                      if (_register) {
+                        _errors = {};
+                        _message = null;
+                        _form.currentState?.validate();
+                      }
+                    }),
             ),
           if (_message != null)
             Padding(
@@ -487,13 +628,15 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
                         ? 'Daftar'
                         : _reset
                         ? 'Lanjut verifikasi OTP'
+                        : _linkGoogle
+                        ? 'Tautkan Google'
                         : 'Masuk',
                   ),
           ),
           if (widget.mode == AuthFormMode.login)
             TextButton(
-              onPressed: _busy ? null : _explorePublicServices,
-              child: const Text('Jelajahi layanan publik'),
+              onPressed: _busy ? null : _exploreVisitorHome,
+              child: const Text('Jelajahi Layanan Pengunjung'),
             ),
           if (!_reset) ...[
             const SizedBox(height: 30),
@@ -543,7 +686,10 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
                   : () => Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => RegisterScreen(api: _api),
+                        builder: (_) => RegisterScreen(
+                          api: _api,
+                          onAuthenticated: widget.onAuthenticated,
+                        ),
                       ),
                     ),
               child: const Text('Buat akun'),

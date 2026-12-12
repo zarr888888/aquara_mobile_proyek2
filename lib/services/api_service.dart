@@ -7,11 +7,10 @@ import 'sos_api.dart';
 import 'pre_order_api.dart';
 import 'external_info_api.dart';
 import 'asisten_api.dart';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'dart:io';
-import 'dart:convert';
 import 'api_result.dart';
+import 'national_news_api.dart';
 import 'auth_service.dart';
 import 'api_client.dart';
 import 'session_service.dart';
@@ -62,7 +61,7 @@ class ApiService extends AuthService
     String path,
     SessionSnapshot owner,
   ) {
-    if (!session.owns(owner)) {
+    if (!session.matches(owner)) {
       return Future.value(
         ApiResult.failure(
           ApiFailure(
@@ -100,7 +99,7 @@ class ApiService extends AuthService
     return _referenceFlights.putIfAbsent(path, () async {
       try {
         final result = await _requestReference(path, owner);
-        if (session.owns(owner) &&
+        if (session.matches(owner) &&
             result.failure?.kind == ApiErrorKind.rateLimited) {
           final failure = result.failure!;
           _referenceWaits[path] = (
@@ -125,11 +124,7 @@ class ApiService extends AuthService
     String path,
     SessionSnapshot owner,
   ) async {
-    final result = await authClient.request(
-      'GET',
-      path,
-      expectedSession: owner,
-    );
+    final result = await readContent(path, owner);
     if (!result.isSuccess) {
       return ApiResult.failure(result.failure!, statusCode: result.statusCode);
     }
@@ -149,27 +144,8 @@ class ApiService extends AuthService
     }
   }
 
-  Future<List<dynamic>> fetchBeritaNasional() async {
-    try {
-      final String rssUrl =
-          'https://news.google.com/rss/search?q=perikanan+budidaya+ikan+tawar&hl=id&gl=ID&ceid=ID:id';
-      final String url =
-          'https://api.rss2json.com/v1/api.json?rss_url=${Uri.encodeComponent(rssUrl)}';
-
-      final response = await http.get(Uri.parse(url));
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['status'] == 'ok') {
-          return data['items'];
-        }
-      }
-      return [];
-    } catch (e) {
-      debugPrint("Error fetchBeritaNasional: $e");
-      return [];
-    }
-  }
+  Future<ApiResult<NationalNewsSnapshot>> fetchBeritaNasional() =>
+      fetchNationalNews(authClient);
 
   Future<ApiResult<Object?>> updateProfile(
     String name,
@@ -297,10 +273,25 @@ class ApiService extends AuthService
   Future<ApiResult<List<AppNotification>>> fetchNotifications({
     required SessionSnapshot expectedSession,
   }) async {
+    final result = await notificationPage(expectedSession: expectedSession);
+    return result.isSuccess
+        ? ApiResult.success(
+            data: result.data!.items,
+            statusCode: result.statusCode,
+          )
+        : ApiResult.failure(result.failure!, statusCode: result.statusCode);
+  }
+
+  Future<ApiResult<({List<AppNotification> items, int count, bool more})>>
+  notificationPage({
+    required SessionSnapshot expectedSession,
+    int? page,
+  }) async {
     final result = await authClient.request(
       'GET',
       'notifications',
       expectedSession: expectedSession,
+      query: page == null ? null : {'page': '$page'},
     );
     if (!result.isSuccess) {
       return ApiResult.failure(result.failure!, statusCode: result.statusCode);
@@ -312,9 +303,21 @@ class ApiService extends AuthService
           payload['data'] is! List) {
         throw const FormatException();
       }
+      final items = List<AppNotification>.unmodifiable(
+        (payload['data'] as List)
+            .where((row) => row is! Map || row['type'] != 'ai')
+            .map(AppNotification.fromJson),
+      );
+      final count = payload['unread_count'];
+      final more = payload['has_more'];
+      if (page != null && (count is! int || count < 0 || more is! bool)) {
+        throw const FormatException();
+      }
       return ApiResult.success(
-        data: List<AppNotification>.unmodifiable(
-          (payload['data'] as List).map(AppNotification.fromJson),
+        data: (
+          items: items,
+          count: count is int ? count : 0,
+          more: more == true,
         ),
         statusCode: result.statusCode,
       );
@@ -324,6 +327,40 @@ class ApiService extends AuthService
         statusCode: result.statusCode,
       );
     }
+  }
+
+  Future<ApiResult<int>> notificationCount(SessionSnapshot owner) =>
+      _notificationCountRequest('GET', 'notifications/unread-count', owner);
+
+  Future<ApiResult<int>> readAllNotifications(SessionSnapshot owner) =>
+      _notificationCountRequest('POST', 'notifications/read-all', owner);
+
+  Future<ApiResult<int>> readOneNotification(int id, SessionSnapshot owner) =>
+      _notificationCountRequest('POST', 'notifications/$id/read', owner);
+
+  Future<ApiResult<int>> _notificationCountRequest(
+    String method,
+    String path,
+    SessionSnapshot owner,
+  ) async {
+    final result = await authClient.request(
+      method,
+      path,
+      expectedSession: owner,
+    );
+    if (!result.isSuccess) {
+      return ApiResult.failure(result.failure!, statusCode: result.statusCode);
+    }
+    final payload = result.data;
+    final count = payload is Map && payload['success'] == true
+        ? payload['unread_count']
+        : null;
+    return count is int && count >= 0
+        ? ApiResult.success(data: count, statusCode: result.statusCode)
+        : ApiResult.failure(
+            _invalidNotification(),
+            statusCode: result.statusCode,
+          );
   }
 
   Future<ApiResult<Object?>> markNotificationRead(

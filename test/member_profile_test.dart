@@ -20,6 +20,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/home_recovery_fixture.dart';
 import 'services/fake_token_store.dart';
 import 'forum_test.dart' as forum;
 import 'pasar_test.dart' as pasar;
@@ -55,6 +56,8 @@ void main() {
         session: session,
         baseUrl: Uri.parse('https://example.test/api'),
         clientFactory: () => MockClient((r) {
+          final home = homeRecoveryResponse(r);
+          if (home != null) return Future.value(home);
           requests.add(r);
           return handler(r);
         }),
@@ -500,7 +503,11 @@ void main() {
     await session.clear();
     await show(t, MemberProfileScreen(api: api, userId: 2));
     expect(requests, isEmpty);
+    expect(find.text('Login diperlukan'), findsOneWidget);
+    await t.tap(find.text('Tidak, Lanjut Akses Pengunjung'));
+    await t.pumpAndSettle();
     expect(find.byType(MemberProfileScreen), findsNothing);
+    expect(requests, isEmpty);
   });
 
   testWidgets(

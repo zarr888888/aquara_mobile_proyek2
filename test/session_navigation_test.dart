@@ -1,11 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:aquara_mobile/screens/login_screen.dart';
 import 'package:aquara_mobile/screens/notifikasi_screen.dart';
-import 'package:aquara_mobile/screens/pasar_screen.dart';
-import 'package:aquara_mobile/screens/forum_screen.dart';
 import 'package:aquara_mobile/screens/otp_screen.dart';
 import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_service.dart';
+import 'package:aquara_mobile/services/auth_cooldown.dart';
 import 'package:aquara_mobile/services/session_service.dart';
 import 'package:aquara_mobile/widgets/session_boundary.dart';
 import 'package:aquara_mobile/widgets/home_news_preview.dart';
@@ -116,9 +116,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(session.metadata, isEmpty);
     expect(find.text('private A', skipOffstage: false), findsNothing);
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Hallo, Pengunjung'), findsOneWidget);
     expect(observer.pushes, 2);
-    expect(await key.currentState!.maybePop(), false);
+    expect(key.currentState!.canPop(), false);
+    await key.currentState!.maybePop();
     expect(find.text('private A', skipOffstage: false), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await session.dispose();
@@ -155,7 +156,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(privateBuilds, 0);
-      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('Login diperlukan'), findsOneWidget);
+      await tester.tap(find.text('Tidak, Lanjut Akses Pengunjung'));
+      await tester.pumpAndSettle();
+      expect(privateBuilds, 0);
+      expect(find.text('public guest'), findsOneWidget);
       expect(await key.currentState!.maybePop(), false);
       await tester.pumpWidget(const SizedBox());
       await session.dispose();
@@ -186,7 +191,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('updated A', skipOffstage: false), findsNothing);
       expect(session.metadata['user_name'], 'B');
-      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('Hallo, B '), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await session.dispose();
     },
@@ -210,8 +215,6 @@ void main() {
     );
     for (final screen in <Widget>[
       NotifikasiScreen(api: api),
-      PasarScreen(api: api),
-      ForumScreen(api: api),
       OtpScreen(
         identifier: '',
         purpose: OtpPurpose.delete,
@@ -221,8 +224,8 @@ void main() {
     ]) {
       await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: screen));
       await tester.pumpAndSettle();
-      expect(find.byType(LoginScreen), findsOneWidget);
-      expect(find.byType(TextField), findsNWidgets(2));
+      expect(find.text('Login diperlukan'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
       expect(tester.takeException(), isNull);
     }
     expect(requests, 0);
@@ -230,56 +233,93 @@ void main() {
     await session.dispose();
   });
 
-  testWidgets('private OTP business 401 retains session and screen', (
-    tester,
-  ) async {
-    initialize();
-    await session.saveIfCurrent('A', user: {'id': 1, 'name': 'A'});
-    var probes = 0;
-    api = ApiService(
-      session: session,
-      client: ApiClient(
-        baseUrl: Uri.parse('https://example.test/api'),
-        session: session,
-        clientFactory: () => MockClient((request) async {
-          if (request.url.path.endsWith('/send-otp')) {
-            return http.Response('{}', 200);
-          }
-          if (request.url.path.endsWith('/user')) {
-            probes++;
-            return http.Response('{"id":1,"name":"A"}', 200);
-          }
-          return http.Response('{"message":"OTP salah"}', 401);
-        }),
-      ),
+  for (final purpose in [OtpPurpose.contact, OtpPurpose.delete]) {
+    testWidgets(
+      'private OTP business 401 retains session and screen (${purpose.name})',
+      (tester) async {
+        initialize();
+        await session.saveIfCurrent('A', user: {'id': 1, 'name': 'A'});
+        final cooldown = AuthCooldown();
+        final contact = purpose == OtpPurpose.contact;
+        const dummyPassword = 'synthetic test password';
+        final endpoint = contact ? '/api/ubah-kontak' : '/api/hapus-akun';
+        final requests = <http.Request>[];
+        var probes = 0;
+        api = ApiService(
+          session: session,
+          client: ApiClient(
+            baseUrl: Uri.parse('https://example.test/api'),
+            session: session,
+            clientFactory: () => MockClient((request) async {
+              requests.add(request);
+              if (request.url.path == '$endpoint/send-otp') {
+                return http.Response('{}', 200);
+              }
+              if (request.url.path.endsWith('/user')) {
+                probes++;
+                return http.Response('{"id":1,"name":"A"}', 200);
+              }
+              return http.Response('{"message":"OTP salah"}', 401);
+            }),
+          ),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: OtpScreen(
+              identifier: contact ? '081234567890' : '',
+              purpose: purpose,
+              method: 'wa',
+              api: api,
+              cooldown: cooldown,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (contact) {
+          final password = find.widgetWithText(TextField, 'Kata sandi akun');
+          await tester.ensureVisible(password);
+          await tester.enterText(password, dummyPassword);
+        }
+        final send = find.widgetWithText(OutlinedButton, 'Kirim OTP');
+        await tester.ensureVisible(send);
+        await tester.tap(send);
+        await tester.pumpAndSettle();
+        expect(requests.map((r) => r.url.path), ['$endpoint/send-otp']);
+        expect(
+          jsonDecode(requests.single.body),
+          contact
+              ? {
+                  'method': 'wa',
+                  'target_contact': '081234567890',
+                  'old_password': dummyPassword,
+                }
+              : {'method': 'wa'},
+        );
+        expect(cooldown.remaining('otp'), greaterThan(0));
+        await tester.enterText(find.byType(TextFormField).last, '012345');
+        final verify = find.widgetWithText(FilledButton, 'Verifikasi');
+        await tester.ensureVisible(verify);
+        expect(tester.widget<FilledButton>(verify).onPressed, isNotNull);
+        await tester.tap(verify);
+        await tester.pumpAndSettle();
+        expect(requests.map((r) => '${r.method} ${r.url.path}'), [
+          'POST $endpoint/send-otp',
+          '${contact ? 'POST' : 'DELETE'} $endpoint',
+          'GET /api/user',
+        ]);
+        expect(probes, 1);
+        expect(session.hasSession, true);
+        expect(session.metadata['user_name'], 'A');
+        expect(
+          find.text('Kode OTP salah, kedaluwarsa, atau sudah digunakan.'),
+          findsOneWidget,
+        );
+        expect(find.byType(LoginScreen), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await session.dispose();
+      },
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: OtpScreen(
-          identifier: '081234567890',
-          purpose: OtpPurpose.contact,
-          method: 'wa',
-          api: api,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Kirim OTP'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField).last, '012345');
-    await tester.tap(find.widgetWithText(FilledButton, 'Verifikasi'));
-    await tester.pumpAndSettle();
-    expect(probes, 1);
-    expect(session.hasSession, true);
-    expect(session.metadata['user_name'], 'A');
-    expect(
-      find.text('Kode OTP salah, kedaluwarsa, atau sudah digunakan.'),
-      findsOneWidget,
-    );
-    expect(find.byType(LoginScreen), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-    await session.dispose();
-  });
+  }
 
   testWidgets('late profile response A cannot replace visible metadata B', (
     tester,

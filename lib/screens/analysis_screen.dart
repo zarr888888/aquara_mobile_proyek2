@@ -3,6 +3,7 @@ import '../widgets/reference_list_builder.dart';
 import '../services/api_result.dart';
 import '../services/session_service.dart';
 import '../widgets/session_boundary.dart';
+import '../widgets/visitor_access.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
@@ -27,7 +28,7 @@ class AnalysisScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SessionBoundary(
     api: api,
-    private: true,
+    private: false,
     builder: (_) => _AnalysisScreenContent(
       api: api,
       autoFishName: autoFishName,
@@ -62,6 +63,20 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
   late final ApiService _apiService = widget.api ?? ApiService();
   @override
   get stateSession => _apiService.session;
+  bool get _visitor => !stateSession.hasSession;
+  void _askLogin() => VisitorAccess.require(context, _apiService);
+
+  Widget _protectInput(Widget field) => !_visitor
+      ? field
+      : Semantics(
+          button: true,
+          onTap: _askLogin,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _askLogin,
+            child: ExcludeFocus(child: IgnorePointer(child: field)),
+          ),
+        );
   Future<ApiResult<List<dynamic>>> _loadReference(
     Future<ApiResult<List<dynamic>>> Function({
       required SessionSnapshot expectedSession,
@@ -128,9 +143,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
       if (!mounted || !sessionActive) return;
       if (widget.autoFishName != null) {
         var ikanKetemu = dataSemuaIkan.firstWhere(
-          (ikan) => ikan['name'].toString().toLowerCase().contains(
-            widget.autoFishName!.toLowerCase(),
-          ),
+          (ikan) => ikan['name'] == widget.autoFishName,
           orElse: () => null,
         );
 
@@ -242,6 +255,10 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
   }
 
   void _hitungAnalisa() {
+    if (_visitor) {
+      _askLogin();
+      return;
+    }
     setState(() => _showResult = false);
     if (_selectedFish == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -406,30 +423,32 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                         if (snapshot.data!.isEmpty) {
                           return const Text('Belum ada data ikan.');
                         }
-                        return DropdownButtonFormField<Map<String, dynamic>>(
-                          decoration: InputDecoration(
-                            labelText: "Pilih Komoditas",
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
+                        return _protectInput(
+                          DropdownButtonFormField<Map<String, dynamic>>(
+                            decoration: InputDecoration(
+                              labelText: "Pilih Komoditas",
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 15,
+                                vertical: 15,
+                              ),
                             ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 15,
-                              vertical: 15,
-                            ),
+                            initialValue: _selectedFish,
+                            items: snapshot.data!.map((fish) {
+                              return DropdownMenuItem<Map<String, dynamic>>(
+                                value: fish,
+                                child: Text(fish['name']),
+                              );
+                            }).toList(),
+                            onChanged: (value) {
+                              setState(() {
+                                _selectedFish = value;
+                                _showResult = false;
+                              });
+                            },
                           ),
-                          initialValue: _selectedFish,
-                          items: snapshot.data!.map((fish) {
-                            return DropdownMenuItem<Map<String, dynamic>>(
-                              value: fish,
-                              child: Text(fish['name']),
-                            );
-                          }).toList(),
-                          onChanged: (value) {
-                            setState(() {
-                              _selectedFish = value;
-                              _showResult = false;
-                            });
-                          },
                         );
                       },
                     ),
@@ -440,6 +459,9 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                         Expanded(
                           child: TextField(
                             controller: _luasKolamController,
+                            readOnly: _visitor,
+                            canRequestFocus: !_visitor,
+                            onTap: _visitor ? _askLogin : null,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
@@ -457,6 +479,9 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                         Expanded(
                           child: TextField(
                             controller: _jumlahBibitController,
+                            readOnly: _visitor,
+                            canRequestFocus: !_visitor,
+                            onTap: _visitor ? _askLogin : null,
                             keyboardType: TextInputType.number,
                             decoration: InputDecoration(
                               labelText: "Jumlah Bibit",
@@ -474,6 +499,9 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
 
                     TextField(
                       controller: _hargaBibitController,
+                      readOnly: _visitor,
+                      canRequestFocus: !_visitor,
+                      onTap: _visitor ? _askLogin : null,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -489,6 +517,9 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
 
                     TextField(
                       controller: _biayaLainController,
+                      readOnly: _visitor,
+                      canRequestFocus: !_visitor,
+                      onTap: _visitor ? _askLogin : null,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),

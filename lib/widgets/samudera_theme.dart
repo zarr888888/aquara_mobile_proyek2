@@ -1,5 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
+
+const samuderaDarkModePreference = 'samudera_dark_mode';
+
+Future<void> restoreSamuderaTheme() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    themeNotifier.value = prefs.getBool(samuderaDarkModePreference) == true
+        ? ThemeMode.dark
+        : ThemeMode.light;
+  } catch (_) {
+    // A storage error must not prevent the app from starting.
+    themeNotifier.value = ThemeMode.light;
+  }
+}
+
+Future<bool> setSamuderaDarkMode(bool enabled) async {
+  themeNotifier.value = enabled ? ThemeMode.dark : ThemeMode.light;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    return await prefs.setBool(samuderaDarkModePreference, enabled);
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Brand accents; raster artwork retains its original colours.
 abstract final class SamuderaColors {

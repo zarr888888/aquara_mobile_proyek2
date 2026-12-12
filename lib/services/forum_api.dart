@@ -26,19 +26,19 @@ mixin ForumApi on AuthService {
       );
     }
     final comments = postId != null;
-    final result = await authClient.request(
-      'GET',
+    final result = await readContent(
       !comments
           ? 'forum'
           : parentId == null
           ? 'forum/$postId/comments'
           : 'forum/comment/$parentId/replies',
+      expectedSession,
       query: {
         'page': '$page',
         'per_page': '$perPage',
         if (!comments && mine) 'mine': '1',
       },
-      expectedSession: expectedSession,
+      private: mine,
     );
     if (!result.isSuccess) {
       return ApiResult.failure(result.failure!, statusCode: result.statusCode);

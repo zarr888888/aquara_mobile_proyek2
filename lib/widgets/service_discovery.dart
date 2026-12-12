@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 import 'home_services.dart';
 
+Color _discoverySurface(ColorScheme colors) =>
+    colors.brightness == Brightness.light
+    ? const Color(0xFFE6F4FB)
+    : Color.alphaBlend(colors.primary.withValues(alpha: .14), colors.surface);
+
 class ServicePersona {
   const ServicePersona(
     this.id,
@@ -93,47 +98,239 @@ class DiscoveryPhoto extends StatelessWidget {
   }
 }
 
-class PersonaChoices extends StatelessWidget {
-  const PersonaChoices({super.key, required this.onSelected});
+class PersonaDiscoveryPanel extends StatelessWidget {
+  const PersonaDiscoveryPanel({super.key, required this.onSelected});
   final ValueChanged<ServicePersona> onSelected;
+
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final persona in servicePersonas)
-          SizedBox(
-            width: 144,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  key: ValueKey('persona-${persona.id}'),
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => onSelected(persona),
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Column(
-                      children: [
-                        DiscoveryPhoto(
-                          photo: persona.photo,
-                          height: 80,
-                          round: true,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(persona.title, textAlign: TextAlign.center),
-                      ],
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: _discoverySurface(colors),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: PersonaChoices(
+          onSelected: onSelected,
+          heading: Text(
+            'Cari Layanan Sesuai Kebutuhanmu',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PersonaChoices extends StatefulWidget {
+  const PersonaChoices({super.key, required this.onSelected, this.heading});
+  final ValueChanged<ServicePersona> onSelected;
+  final Widget? heading;
+
+  @override
+  State<PersonaChoices> createState() => _PersonaChoicesState();
+}
+
+class _PersonaChoicesState extends State<PersonaChoices> {
+  static const _labelPadding = 8.0;
+  static const _gap = 4.0;
+  static const _scrollPadding = 8.0;
+  final _scroll = ScrollController();
+  bool _forward = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_updateDirection);
+  }
+
+  void _updateDirection() {
+    final position = _scroll.position;
+    if (position.extentAfter < 1 && position.extentBefore >= 1) {
+      _forward = false;
+    } else if (position.extentBefore < 1) {
+      _forward = true;
+    }
+  }
+
+  void _step(List<double> starts) {
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    _updateDirection();
+    final position = _scroll.position;
+    final end = position.maxScrollExtent;
+    final stops = [...starts.where((start) => start < end), end];
+    final offset = position.pixels;
+    final target = _forward
+        ? stops.firstWhere((stop) => stop > offset + 1, orElse: () => end)
+        : stops.reversed.firstWhere(
+            (stop) => stop < offset - 1,
+            orElse: () => 0,
+          );
+    _scroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  String _label(ServicePersona persona) => switch (persona.id) {
+    'tawar' || 'laut' => persona.title.replaceFirst(' ', '\n'),
+    _ => persona.title,
+  };
+
+  double _itemWidth(BuildContext context, String label, TextStyle style) {
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    // At normal size, fit the preferred second lines as well. Under text
+    // scaling, only the words have to fit; the remaining lines may wrap.
+    final measuredStyle = MediaQuery.boldTextOf(context)
+        ? style.merge(const TextStyle(fontWeight: FontWeight.bold))
+        : style;
+    var width = 100.0;
+    if (label.contains('\n')) {
+      painter.textScaler = TextScaler.noScaling;
+      for (final line in label.split('\n')) {
+        painter.text = TextSpan(text: line, style: measuredStyle);
+        painter.layout();
+        if (painter.width > width) width = painter.width;
+      }
+    }
+    painter.textScaler = MediaQuery.textScalerOf(context);
+    for (final word in label.split(RegExp(r'\s+'))) {
+      painter.text = TextSpan(text: word, style: measuredStyle);
+      painter.layout();
+      if (painter.width > width) width = painter.width;
+    }
+    painter.dispose();
+    return width.ceilToDouble() + 2 * _labelPadding + _gap;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style;
+    final widths = [
+      for (final persona in servicePersonas)
+        _itemWidth(context, _label(persona), style),
+    ];
+    var totalWidth = 0.0;
+    final starts = <double>[];
+    for (final width in widths) {
+      starts.add(totalWidth);
+      totalWidth += width;
+    }
+    final choices = SingleChildScrollView(
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: _scrollPadding),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (index, persona) in servicePersonas.indexed)
+            SizedBox(
+              width: widths[index],
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(end: _gap),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    key: ValueKey('persona-${persona.id}'),
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => widget.onSelected(persona),
+                    child: Padding(
+                      padding: const EdgeInsets.all(_labelPadding),
+                      child: Column(
+                        children: [
+                          DiscoveryPhoto(
+                            photo: persona.photo,
+                            height: 76,
+                            round: true,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _label(persona),
+                            style: style,
+                            textAlign: TextAlign.center,
+                            semanticsLabel: persona.title,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
+        ],
+      ),
+    );
+    final heading = widget.heading;
+    if (heading == null) return choices;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final overflow = totalWidth + 2 * _scrollPadding > constraints.maxWidth;
+        final ltr = Directionality.of(context) == TextDirection.ltr;
+        final separateLine =
+            overflow &&
+            constraints.maxWidth <
+                260 * MediaQuery.textScalerOf(context).scale(1);
+        final button = AnimatedBuilder(
+          animation: _scroll,
+          builder: (context, _) => TextButton.icon(
+            key: const ValueKey('persona-scroll-button'),
+            onPressed: () => _step(starts),
+            icon: Icon(
+              _forward == ltr ? Icons.chevron_right : Icons.chevron_left,
+            ),
+            label: const Text('Geser'),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
           ),
-      ],
-    ),
-  );
+        );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 8),
+              child: separateLine
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        heading,
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: button,
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(child: heading),
+                        if (overflow) button,
+                      ],
+                    ),
+            ),
+            choices,
+          ],
+        );
+      },
+    );
+  }
 }
 
 class PersonaDetailScreen extends StatelessWidget {
@@ -182,21 +379,16 @@ class PersonaDetailScreen extends StatelessWidget {
               for (final service in services.where((s) => s.id == id))
                 Card(
                   child: InkWell(
-                    onTap: service.onTap,
+                    onTap: service.onOpen == null
+                        ? service.onTap
+                        : () => service.onOpen!(context),
                     key: ValueKey('persona-service-$id'),
                     child: Padding(
                       padding: const EdgeInsets.all(16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (service.asset != null)
-                            Image.asset(
-                              service.asset!,
-                              width: 64,
-                              height: 64,
-                              fit: BoxFit.contain,
-                              excludeFromSemantics: true,
-                            ),
+                          ServiceIconFrame(service: service),
                           Text(
                             service.label,
                             style: Theme.of(context).textTheme.titleMedium,
@@ -282,6 +474,8 @@ class GuideBanner extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) => Card(
+    color: _discoverySurface(Theme.of(context).colorScheme),
+    surfaceTintColor: Colors.transparent,
     clipBehavior: Clip.antiAlias,
     child: InkWell(
       key: ValueKey('guide-${guide.id}'),

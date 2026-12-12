@@ -46,7 +46,7 @@ const serviceDescriptions = <String, String>{
   'market': 'Cari produk dan bahan baku yang tersedia di pasar.',
   'prices': 'Lihat informasi harga pasar komoditas.',
   'orders':
-      'Riwayat pengajuan pre-order grosir, tanpa pembayaran atau reservasi stok.',
+      'Lihat pengajuan grosir dan status pembayaran yang dicatat penjual.',
   'external-info-cuaca': 'Prakiraan maritim Karangsong dan Eretan.',
   'external-info-tpi':
       'Cari tempat pelelangan ikan dan lihat titik yang terverifikasi.',
@@ -64,6 +64,7 @@ const _serviceAliases = <String, String>{
   'perizinan': 'izin kapal e-kusuka bpjs pendampingan diskanla',
   'analysis': 'analisis kalkulator panen usaha',
   'orders': 'pesanan pre-order preorder grosir tonase',
+  'market': 'pasar ikan tawar laut olahan',
   'photo': 'dr fisho kamera ai penyakit',
   'sos': 'darurat laporan bahari',
   'department': 'diskanla dinas informasi',
@@ -103,6 +104,7 @@ class HomeService {
         group: ServiceGroup.additional,
         order: 4,
         requiresSession: false,
+        onOpen: null,
         onTap: onTap,
       );
   const HomeService({
@@ -111,6 +113,7 @@ class HomeService {
     required this.group,
     required this.order,
     required this.onTap,
+    this.onOpen,
     this.asset,
     this.icon = Icons.apps,
     this.badge,
@@ -125,40 +128,119 @@ class HomeService {
   final String? badge;
   final bool requiresSession;
   final VoidCallback onTap;
+  final Future<void> Function(BuildContext)? onOpen;
 }
 
 class ServiceGrid extends StatelessWidget {
-  const ServiceGrid({super.key, required this.services});
+  const ServiceGrid({
+    super.key,
+    required this.services,
+    this.usePastels = false,
+  });
   final List<HomeService> services;
+  final bool usePastels;
+
+  static const _maxColumns = 4;
+  static const _maxTileWidth = 100.0;
+  static const _spacing = 8.0;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
-      final columns = scale > 1.4
-          ? (constraints.maxWidth / (100 * scale)).floor().clamp(1, 2)
-          : constraints.maxWidth < 340
-          ? 2
-          : 4;
-      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
-      return Wrap(
-        spacing: 12,
-        runSpacing: 16,
-        children: [
-          for (final service in services)
-            SizedBox(
-              width: width,
-              child: ServiceTile(service: service),
-            ),
-        ],
-      );
-    },
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.topStart,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(
+        maxWidth: _maxColumns * _maxTileWidth + (_maxColumns - 1) * _spacing,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Budget about 5¼ em for a word, not the whole label. Longer
+          // labels wrap naturally, including when system text size increases.
+          final em = MediaQuery.textScalerOf(
+            context,
+          ).scale(ServiceTile._fontSize);
+          final minTileWidth = (em * 5.25 + ServiceTile._horizontalPadding * 2)
+              .clamp(ServiceIconFrame.size, double.infinity);
+          final available = constraints.maxWidth;
+          final columns = ((available + _spacing) / (minTileWidth + _spacing))
+              .floor()
+              .clamp(1, _maxColumns);
+          // At large text sizes a tile may exceed the normal cap as needed.
+          final width = (available - (columns - 1) * _spacing) / columns;
+          return Wrap(
+            spacing: _spacing,
+            runSpacing: 12,
+            children: [
+              for (final service in services)
+                SizedBox(
+                  width: width,
+                  child: ServiceTile(service: service, usePastel: usePastels),
+                ),
+            ],
+          );
+        },
+      ),
+    ),
   );
 }
 
-class ServiceTile extends StatelessWidget {
-  const ServiceTile({super.key, required this.service});
+class ServiceIconFrame extends StatelessWidget {
+  const ServiceIconFrame({
+    super.key,
+    required this.service,
+    this.usePastel = false,
+  });
+
+  static const size = 64.0;
   final HomeService service;
+  final bool usePastel;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final lightFill =
+        (usePastel
+            ? switch (service.id) {
+                'analysis' => const Color(0xFFE1F5F5),
+                'market' => const Color(0xFFFFF1DB),
+                'fish' => const Color(0xFFE2F2FC),
+                'forum' => const Color(0xFFEDE9FA),
+                _ => null,
+              }
+            : null) ??
+        const Color(0xFFEAF0F5);
+    final dark = colors.brightness == Brightness.dark;
+    final fill = dark
+        ? Color.alphaBlend(lightFill.withValues(alpha: .22), colors.surface)
+        : lightFill;
+    return Container(
+      width: size,
+      height: size,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: dark
+              ? colors.outlineVariant
+              : Color.alphaBlend(colors.primary.withValues(alpha: .13), fill),
+        ),
+      ),
+      child: ExcludeSemantics(
+        child: service.asset == null
+            ? Icon(service.icon, size: 28, color: colors.primary)
+            : Image.asset(service.asset!, fit: BoxFit.contain),
+      ),
+    );
+  }
+}
+
+class ServiceTile extends StatelessWidget {
+  const ServiceTile({super.key, required this.service, this.usePastel = false});
+  final HomeService service;
+  final bool usePastel;
+
+  static const _fontSize = 12.0;
+  static const _horizontalPadding = 4.0;
 
   @override
   Widget build(BuildContext context) {
@@ -168,34 +250,27 @@ class ServiceTile extends StatelessWidget {
       child: InkWell(
         key: ValueKey('service-${service.id}'),
         borderRadius: BorderRadius.circular(18),
-        onTap: service.onTap,
+        onTap: service.onOpen == null
+            ? service.onTap
+            : () => service.onOpen!(context),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          padding: const EdgeInsets.symmetric(
+            horizontal: _horizontalPadding,
+            vertical: 8,
+          ),
           child: Column(
             children: [
-              Container(
+              ServiceIconFrame(
                 key: ValueKey('service-icon-${service.id}'),
-                width: 64,
-                height: 64,
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: service.asset == null
-                    ? Icon(service.icon, color: const Color(0xFF009FE3))
-                    : Image.asset(
-                        service.asset!,
-                        fit: BoxFit.contain,
-                        excludeFromSemantics: true,
-                      ),
+                service: service,
+                usePastel: usePastel,
               ),
               const SizedBox(height: 8),
               Text(
                 service.label,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: _fontSize,
                   fontWeight: FontWeight.w600,
                 ),
               ),

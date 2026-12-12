@@ -9,12 +9,14 @@ import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_service.dart';
 import 'package:aquara_mobile/services/session_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/home_recovery_fixture.dart';
 import 'services/fake_token_store.dart';
 import 'pasar_test.dart' show product, listResponse;
 
@@ -61,6 +63,8 @@ void main() {
         baseUrl: Uri.parse('https://example.test/api'),
         clock: () => now,
         clientFactory: () => MockClient((r) {
+          final home = homeRecoveryResponse(r);
+          if (home != null) return Future.value(home);
           requests.add(r);
           return handler(r).then((response) {
             if (r.method == 'GET' &&
@@ -284,7 +288,7 @@ void main() {
     pending.complete(XFile('never-read-private-A.png'));
     await tester.pumpAndSettle();
     expect(requests, isEmpty);
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Hallo, B '), findsOneWidget);
     expect(find.byType(EditProfilScreen), findsNothing);
     expect(find.text('Private picker draft A'), findsNothing);
     expect(find.text('SIMPAN PERUBAHAN'), findsNothing);
@@ -357,6 +361,8 @@ void main() {
         final changed = {
           ...product(id: mutation == 'add' ? 11 : 10),
           'nama_ikan': body['nama_ikan'],
+          if (body['latitude'] != null && body['longitude'] != null)
+            'sale_point': {'lat': body['latitude'], 'lng': body['longitude']},
         };
         if (mutation == 'add') {
           items.add(changed);
@@ -375,7 +381,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Produk Pasar'), findsOneWidget);
       if (mutation == 'add') {
-        await tester.tap(find.text('Jual Hasil Tambak'));
+        await tester.tap(find.text('Jual Hasil Produk'));
         await tester.pumpAndSettle();
         final fields = find.byType(TextField);
         // Labels are part of the existing form, not a fake mutation route.
@@ -387,10 +393,18 @@ void main() {
               ? '100'
               : label.toLowerCase().contains('stok')
               ? '1'
-              : label.toLowerCase().contains('whatsapp')
+              : label.contains('08123456789')
               ? '08123456789'
               : 'Added';
         }
+        await tester.ensureVisible(find.text('Pilih di peta'));
+        await tester.tap(find.text('Pilih di peta'));
+        await tester.pumpAndSettle();
+        await tester.tapAt(tester.getCenter(find.byType(FlutterMap)));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Gunakan titik ini'));
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('POSTING JUALAN SEKARANG'));
         await tester.tap(find.text('POSTING JUALAN SEKARANG'));
       } else {
@@ -546,9 +560,9 @@ void main() {
       await session.clear();
       await tester.pumpAndSettle();
       expect(find.textContaining('Updated'), findsNothing);
-      expect(find.byType(HomeScreen), findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
       expect(session.metadata, isEmpty);
-      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('Hallo, Pengunjung'), findsOneWidget);
       expect(nav.currentState!.canPop(), false);
       await close(tester);
     },

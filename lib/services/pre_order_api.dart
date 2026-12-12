@@ -138,17 +138,27 @@ mixin PreOrderApi on AuthService {
   Future<ApiResult<PreOrder>> preOrderDetail(
     int id, {
     required SessionSnapshot expectedSession,
-  }) => _orderById(id, expectedSession: expectedSession, confirm: false);
+  }) => _orderById(id, expectedSession: expectedSession);
 
   Future<ApiResult<PreOrder>> confirmPreOrder(
     int id, {
     required SessionSnapshot expectedSession,
-  }) => _orderById(id, expectedSession: expectedSession, confirm: true);
+  }) =>
+      _orderById(id, expectedSession: expectedSession, action: 'confirmation');
+
+  Future<ApiResult<PreOrder>> markPreOrderPaid(
+    int id, {
+    required SessionSnapshot expectedSession,
+  }) => _orderById(
+    id,
+    expectedSession: expectedSession,
+    action: 'payment-confirmation',
+  );
 
   Future<ApiResult<PreOrder>> _orderById(
     int id, {
     required SessionSnapshot expectedSession,
-    required bool confirm,
+    String? action,
   }) async {
     if (id <= 0) {
       return ApiResult.failure(
@@ -160,15 +170,16 @@ mixin PreOrderApi on AuthService {
     }
     final result = _order(
       await authClient.request(
-        confirm ? 'PUT' : 'GET',
-        confirm ? 'pre-order/$id/confirmation' : 'pre-order/$id',
+        action == null ? 'GET' : 'PUT',
+        'pre-order/$id${action == null ? '' : '/$action'}',
         expectedSession: expectedSession,
       ),
       200,
     );
     if (result.isSuccess &&
         (result.data!.id != id ||
-            (confirm && result.data!.confirmedAt == null))) {
+            (action == 'confirmation' && result.data!.confirmedAt == null) ||
+            (action == 'payment-confirmation' && !result.data!.paid))) {
       return _invalidOrder(200);
     }
     return result;

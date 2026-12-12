@@ -589,13 +589,23 @@ void main() {
     );
   }
 
-  testWidgets('guest direct entry sends no requests', (tester) async {
+  testWidgets('guest reads comments without Bearer; writing is gated', (
+    tester,
+  ) async {
     await initialize();
     await session.invalidate(await session.snapshot());
     await screen(tester);
-    expect(find.widgetWithText(TextField, 'Tulis komentar'), findsNothing);
-    expect(find.text('Email / nomor HP'), findsOneWidget);
-    expect(requests, isEmpty);
+    final input = find.widgetWithText(TextField, 'Tulis komentar');
+    expect(tester.widget<TextField>(input).readOnly, isTrue);
+    await tester.ensureVisible(input);
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    expect(find.text('Login diperlukan'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(requests, hasLength(1));
+    expect(requests.single.method, 'GET');
+    expect(requests.single.url.path, startsWith('/api/visitor/forum/'));
+    expect(requests.single.headers['Authorization'], isNull);
   });
 
   testWidgets('deleted remote parent safely removes stale thread on 404', (

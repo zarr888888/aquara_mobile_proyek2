@@ -121,6 +121,7 @@ void main() {
           requests.add('${r.method} ${r.url.path}');
           return switch (r.url.path) {
             '/api/search' => groups(suffix: '-pembeli'),
+            '/api/visitor/search' => groups(suffix: '-publik'),
             '/api/logout' => ok({}),
             '/api/user' => http.Response(jsonEncode(buyer), 200),
             '/api/login' => http.Response(
@@ -172,19 +173,27 @@ void main() {
             expect(requests, contains('POST /api/logout'));
             expect(session.hasSession, isFalse);
           }
+          if (!afterLogout) {
+            expect(find.byType(LoginScreen), findsOneWidget);
+            await tap(t, find.text('Jelajahi Layanan Pengunjung'));
+          }
+          expect(find.text('Hallo, Pengunjung'), findsOneWidget);
+          expect(find.byType(LoginScreen, skipOffstage: false), findsNothing);
+          expect(
+            requests.where(
+              (r) => r.startsWith('POST ') && r != 'POST /api/logout',
+            ),
+            isEmpty,
+          );
           final before = List.of(requests);
-          expect(find.byType(LoginScreen), findsOneWidget);
-          await tap(t, find.text('Jelajahi layanan publik'));
+          await tap(t, find.byKey(const Key('home-search')));
           expect(find.text('Semua Layanan'), findsOneWidget);
-          expect(find.byType(HomeScreen, skipOffstage: false), findsNothing);
+          expect(find.byType(HomeScreen, skipOffstage: false), findsOneWidget);
           await submit(t, 'pembeli');
           await t.pumpAndSettle();
-          expect(
-            find.text('Login untuk mencari konten Pasar, Forum, dan Berita.'),
-            findsOneWidget,
-          );
+          expect(find.text('pasar-publik'), findsOneWidget);
           expect(find.text('pasar-pembeli', skipOffstage: false), findsNothing);
-          expect(find.byType(OmniResults, skipOffstage: false), findsNothing);
+          expect(find.byType(OmniResults), findsOneWidget);
           await submit(t, 'Perizinan');
           await t.pumpAndSettle();
           await tap(t, find.byKey(const ValueKey('service-perizinan')));
@@ -193,19 +202,27 @@ void main() {
           for (final screen in [
             PerizinanScreen,
             ServiceCatalogScreen,
-            LoginScreen,
+            HomeScreen,
           ]) {
             await t.pageBack();
             await t.pumpAndSettle();
             expect(find.byType(screen), findsOneWidget);
           }
           expect(
-            Navigator.of(t.element(find.byType(LoginScreen))).canPop(),
+            Navigator.of(t.element(find.byType(HomeScreen))).canPop(),
             isFalse,
           );
-          expect(requests, before);
+          expect(requests.take(before.length), before);
+          expect(requests.skip(before.length), isNotEmpty);
+          expect(
+            requests
+                .skip(before.length)
+                .every((r) => r == 'GET /api/visitor/search'),
+            isTrue,
+          );
           expect(session.hasSession, isFalse);
           if (!afterLogout) {
+            await tap(t, find.byTooltip('Masuk'));
             await t.enterText(
               find.byType(TextFormField).first,
               'buyer@example.test',
@@ -214,37 +231,43 @@ void main() {
             await t.testTextInput.receiveAction(TextInputAction.done);
             await t.pumpAndSettle();
             await tap(t, find.widgetWithText(FilledButton, 'Masuk'));
-            expect(authenticated, isTrue);
+            expect(authenticated, isFalse);
+            expect(find.byType(HomeScreen), findsOneWidget);
             expect(session.hasSession, isTrue);
-            expect(requests, ['POST /api/login']);
+            expect(requests.where((r) => r.startsWith('POST ')), [
+              'POST /api/login',
+            ]);
           }
           await t.pumpWidget(const SizedBox());
         }, transport);
       },
     );
   }
-  testWidgets('guest: layanan publik dengan keyboard kecil tanpa HTTP', (
-    t,
-  ) async {
-    t.view.devicePixelRatio = 1;
-    t.view.physicalSize = const Size(320, 720);
-    t.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(() {
-      t.view.resetPhysicalSize();
-      t.view.resetDevicePixelRatio();
-      t.platformDispatcher.clearTextScaleFactorTestValue();
-    });
-    var calls = 0;
-    await mount(t, (r) async {
-      calls++;
-      return groups();
-    }, login: false);
-    await submit(t, 'Perizinan');
-    expect(find.textContaining('Login untuk mencari'), findsOneWidget);
-    await tap(t, find.widgetWithText(ServiceTile, 'Perizinan'));
-    expect(find.byType(PerizinanScreen), findsOneWidget);
-    expect(calls, 0);
-  });
+  testWidgets(
+    'guest: layanan publik dengan keyboard kecil dan pencarian tanpa Bearer',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 720);
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(() {
+        t.view.resetPhysicalSize();
+        t.view.resetDevicePixelRatio();
+        t.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      var calls = 0;
+      await mount(t, (r) async {
+        calls++;
+        expect(r.url.path, '/api/visitor/search');
+        expect(r.headers['Authorization'], isNull);
+        return groups();
+      }, login: false);
+      await submit(t, 'Perizinan');
+      expect(find.byType(OmniResults), findsOneWidget);
+      await tap(t, find.widgetWithText(ServiceTile, 'Perizinan'));
+      expect(find.byType(PerizinanScreen), findsOneWidget);
+      expect(calls, 1);
+    },
+  );
   testWidgets(
     'same ID opens three full objects; pagination, back and double tap',
     (t) async {
@@ -317,7 +340,10 @@ void main() {
           ),
           findsOneWidget,
         );
-        if (kind == 'forum') expect(find.text('4 komentar'), findsOneWidget);
+        if (kind == 'forum') {
+          expect(find.text('1 suka · 4 komentar'), findsOneWidget);
+          expect(find.byTooltip('Komentar'), findsOneWidget);
+        }
         await t.pageBack();
         await t.pumpAndSettle();
         expect(tile, findsOneWidget);

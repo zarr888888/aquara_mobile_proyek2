@@ -3,7 +3,7 @@ import '../models/reference_data.dart';
 import '../screens/member_profile_screen.dart';
 import '../screens/profil_screen.dart';
 import '../services/api_service.dart';
-import 'session_boundary.dart';
+import 'visitor_access.dart';
 
 class ProfileNavigation {
   static final _opening = Expando<bool>();
@@ -17,7 +17,7 @@ class ProfileNavigation {
       final owner = await api.session.snapshot();
       if (!context.mounted || revision != api.session.revision) return;
       if (!api.session.owns(owner)) {
-        SessionNavigation.leaveNavigator(navigator);
+        await VisitorAccess.require(context, api);
         return;
       }
       final self = int.tryParse(api.session.metadata['user_id'] ?? '') == id;

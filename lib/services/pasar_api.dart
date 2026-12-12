@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
 import '../models/pasar_item.dart';
 import 'api_result.dart';
 import 'auth_service.dart';
@@ -19,11 +20,7 @@ mixin PasarApi on AuthService {
     required SessionSnapshot expectedSession,
   }) => _pasarReads.putIfAbsent(expectedSession.revision, () async {
     try {
-      final result = await authClient.request(
-        'GET',
-        'pasars',
-        expectedSession: expectedSession,
-      );
+      final result = await readContent('pasars', expectedSession);
       if (!result.isSuccess) {
         return ApiResult.failure(
           result.failure!,
@@ -39,7 +36,14 @@ mixin PasarApi on AuthService {
       }
       try {
         return ApiResult.success(
-          data: List.unmodifiable((body['data'] as List).map(parsePasarItem)),
+          data: List.unmodifiable(
+            (body['data'] as List).map(
+              (row) => parsePasarItem(
+                row,
+                visitor: !expectedSession.isAuthenticated,
+              ),
+            ),
+          ),
           statusCode: 200,
         );
       } on FormatException {
@@ -56,7 +60,8 @@ mixin PasarApi on AuthService {
     required String harga,
     required String deskripsi,
     required String nomorWa,
-    required String lokasi,
+    String? lokasi,
+    LatLng? point,
     String? stok,
     String? kategori,
     String? tipePenjualan,
@@ -69,6 +74,7 @@ mixin PasarApi on AuthService {
     deskripsi,
     nomorWa,
     lokasi,
+    point,
     stok,
     kategori,
     tipePenjualan,
@@ -83,7 +89,8 @@ mixin PasarApi on AuthService {
     required String harga,
     required String deskripsi,
     required String nomorWa,
-    required String lokasi,
+    String? lokasi,
+    LatLng? point,
     String? stok,
     String? kategori,
     String? tipePenjualan,
@@ -96,6 +103,7 @@ mixin PasarApi on AuthService {
     deskripsi,
     nomorWa,
     lokasi,
+    point,
     stok,
     kategori,
     tipePenjualan,
@@ -110,7 +118,8 @@ mixin PasarApi on AuthService {
     String price,
     String description,
     String phone,
-    String location,
+    String? location,
+    LatLng? point,
     String? stock,
     String? category,
     String? saleType,
@@ -126,7 +135,11 @@ mixin PasarApi on AuthService {
     check('harga', pasarNumberError(price));
     check('deskripsi', pasarTextError(description, 2000));
     check('nomor_wa', pasarTextError(phone, 20));
-    check('lokasi', pasarTextError(location, 255));
+    if (point == null) {
+      check('lokasi', pasarTextError(location, 255));
+    } else if (pasarPoint(point.latitude, point.longitude) == null) {
+      check('lokasi', 'Pilih titik lokasi penjualan yang valid.');
+    }
     check('stok', pasarNumberError(stock, optional: true));
     if (category != null &&
         category.isNotEmpty &&
@@ -152,7 +165,9 @@ mixin PasarApi on AuthService {
       'harga': pasarInteger(price),
       'deskripsi': description,
       'nomor_wa': phone,
-      'lokasi': location,
+      if (point == null) 'lokasi': location,
+      if (point != null) 'latitude': point.latitude,
+      if (point != null) 'longitude': point.longitude,
       if (stock != null && stock.isNotEmpty) 'stok': pasarInteger(stock),
       if (category != null && category.isNotEmpty) 'kategori': category,
       if (saleType != null && saleType.isNotEmpty) 'tipe_penjualan': saleType,
@@ -221,10 +236,15 @@ mixin PasarApi on AuthService {
       return ApiResult.failure(_badPasar(), statusCode: result.statusCode);
     }
     try {
-      return ApiResult.success(
-        data: parsePasarItem(payload['data']),
-        statusCode: expectedStatus,
-      );
+      final item = parsePasarItem(payload['data']);
+      final saved = pasarItemPoint(item);
+      if (point != null &&
+          (saved == null ||
+              (saved.latitude - point.latitude).abs() > 0.000001 ||
+              (saved.longitude - point.longitude).abs() > 0.000001)) {
+        throw const FormatException();
+      }
+      return ApiResult.success(data: item, statusCode: expectedStatus);
     } on FormatException {
       return ApiResult.failure(_badPasar(), statusCode: result.statusCode);
     }

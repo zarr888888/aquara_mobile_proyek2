@@ -6,6 +6,8 @@ import '../widgets/session_boundary.dart';
 import '../services/session_service.dart';
 import '../models/reference_data.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'dart:async';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
@@ -17,16 +19,17 @@ import 'info_dinas_screen.dart';
 import 'forum_screen.dart';
 import 'consultation_screen.dart';
 import 'ai_fisho_screen.dart';
-import 'pre_order_screen.dart';
+import 'pesanan_screen.dart';
 import 'icon_credits_screen.dart';
 import 'perizinan_screen.dart';
 import '../widgets/home_services.dart';
 import '../widgets/service_discovery.dart';
 import '../widgets/home_news_preview.dart';
+import '../widgets/exit_confirmation_sheet.dart';
 import '../widgets/support_banners.dart';
 import 'berita_screen.dart';
 import 'pasar_screen.dart';
-import 'login_screen.dart';
+import '../widgets/visitor_access.dart';
 import 'profil_screen.dart';
 import 'semua_komoditas_screen.dart';
 import 'notifikasi_screen.dart';
@@ -42,6 +45,25 @@ class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, this.api, this.pickSosPhoto});
   final ApiService? api;
   final Future<XFile?> Function(ImageSource)? pickSosPhoto;
+
+  static final _routes = Expando<_HomeScreenState>();
+
+  static MaterialPageRoute<void> mainRoute(ApiService? api) =>
+      MaterialPageRoute<void>(builder: (_) => HomeScreen(api: api));
+
+  static void openVisitorHome(BuildContext context, ApiService api) {
+    final navigator = Navigator.of(context);
+    _HomeScreenState? home;
+    navigator.popUntil((route) {
+      home = _routes[route];
+      return home != null || route.isFirst;
+    });
+    if (home case final existing?) {
+      existing._selectHomeTab();
+    } else {
+      navigator.pushAndRemoveUntil(mainRoute(api), (_) => false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => SessionBoundary(
@@ -61,8 +83,33 @@ class _HomeScreenContent extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<_HomeScreenContent>
-    with SessionOwnedState<_HomeScreenContent> {
+    with WidgetsBindingObserver, SessionOwnedState<_HomeScreenContent> {
   late final ApiService _apiService = widget.api ?? ApiService();
+  ModalRoute<dynamic>? _boundRoute;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route == _boundRoute) return;
+    _unbindRoute();
+    _boundRoute = route;
+    if (route != null) HomeScreen._routes[route] = this;
+  }
+
+  void _unbindRoute() {
+    final route = _boundRoute;
+    if (route != null && identical(HomeScreen._routes[route], this)) {
+      HomeScreen._routes[route] = null;
+    }
+  }
+
+  void _selectHomeTab() {
+    if (sessionActive && _selectedIndex != 0) {
+      setState(() => _selectedIndex = 0);
+    }
+  }
+
   @override
   get stateSession => _apiService.session;
   Future<ApiResult<List<dynamic>>> _loadReference(
@@ -78,7 +125,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
           ApiFailure(kind: ApiErrorKind.staleSession, message: 'Sesi berubah.'),
         );
       }
-      return fetch(expectedSession: owner);
+      return await fetch(expectedSession: owner);
     } catch (_) {
       return ApiResult.failure(
         ApiFailure(
@@ -90,10 +137,109 @@ class _HomeScreenState extends State<_HomeScreenContent>
   }
 
   late Future<ApiResult<List<dynamic>>> _fishList;
+  late Future<ApiResult<List<dynamic>>> _newsList;
+  Future<void>? _homeRefresh;
+  Future<bool>? _countRefresh;
+  bool _exitSheetOpen = false;
+
+  Future<ApiResult<List<dynamic>>> _loadFish() =>
+      _loadReference(_apiService.fetchFishTypes);
+
+  Future<ApiResult<List<dynamic>>> _loadNews() =>
+      _loadReference(_apiService.fetchPosts);
+
+  Future<void> _refreshHome() =>
+      _homeRefresh ??= _reloadHome().whenComplete(() => _homeRefresh = null);
+
+  Future<void> _reloadHome() async {
+    if (!sessionActive) return;
+
+    Future<bool> reloadList(
+      Future<ApiResult<List<dynamic>>> previous,
+      Future<ApiResult<List<dynamic>>> Function() load,
+      void Function(Future<ApiResult<List<dynamic>>>) update,
+    ) async {
+      final request = load();
+      final result = await request;
+      final replace = result.isSuccess || !(await previous).isSuccess;
+      if (sessionActive && replace) {
+        setState(() {
+          update(request);
+        });
+      }
+      return result.isSuccess;
+    }
+
+    final results = await Future.wait([
+      reloadList(_fishList, _loadFish, (request) {
+        _fishList = request;
+      }),
+      reloadList(_newsList, _loadNews, (request) {
+        _newsList = request;
+      }),
+      if (_apiService.session.hasSession) _refreshNotificationCount(),
+    ]);
+    if (!mounted || !sessionActive || _selectedIndex != 0) return;
+    if (results.contains(false)) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Sebagian data Beranda gagal dimuat ulang.'),
+          ),
+        );
+    }
+  }
+
+  Future<void> _handleAndroidBack() async {
+    if (!sessionActive ||
+        _exitSheetOpen ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+      // Android normally consumes this Back in the IME before Flutter sees it.
+      FocusManager.instance.primaryFocus?.unfocus();
+      return;
+    }
+    if (_selectedIndex != 0) {
+      setState(() => _selectedIndex = 0);
+      return;
+    }
+    _exitSheetOpen = true;
+    ModalRoute<bool>? sheet;
+    try {
+      final confirmed = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: Colors.transparent,
+        barrierColor: Colors.black54,
+        sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
+        builder: (context) {
+          sheet = ModalRoute.of<bool>(context);
+          return const ExitConfirmationSheet();
+        },
+      );
+      await sheet?.completed;
+      if (confirmed == true &&
+          mounted &&
+          sessionActive &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        await SystemNavigator.pop();
+      }
+    } finally {
+      _exitSheetOpen = false;
+    }
+  }
 
   int _selectedIndex = 0;
   bool _supportPaused = false;
   bool _isLoggedIn = false;
+  int? _notificationCount;
+  int _countGeneration = 0;
   String _userName = "";
   String _fotoProfil = "";
 
@@ -128,6 +274,10 @@ class _HomeScreenState extends State<_HomeScreenContent>
 
   Future<void> _openSos() async {
     if (!sessionActive || _sosOpen || _routeOpen || _externalInfoOpen) return;
+    if (!stateSession.hasSession) {
+      await VisitorAccess.require(context, _apiService);
+      return;
+    }
     _sosOpen = true;
     try {
       await Navigator.push(
@@ -156,7 +306,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
         return;
       }
       if (!owner.isAuthenticated) {
-        SessionNavigation.leave(context);
+        await VisitorAccess.require(context, _apiService);
         return;
       }
       final source = await showModalBottomSheet<ImageSource>(
@@ -239,8 +389,11 @@ class _HomeScreenState extends State<_HomeScreenContent>
   @override
   void initState() {
     super.initState();
-    _fishList = _loadReference(_apiService.fetchFishTypes);
+    WidgetsBinding.instance.addObserver(this);
+    _fishList = _loadFish();
+    _newsList = _loadNews();
     _checkLoginStatus();
+    unawaited(_refreshNotificationCount());
     _metadataSubscription = _apiService.session.changes.listen((_) {
       if (sessionActive) _checkLoginStatus();
     });
@@ -248,10 +401,75 @@ class _HomeScreenState extends State<_HomeScreenContent>
 
   @override
   void dispose() {
+    _unbindRoute();
+    WidgetsBinding.instance.removeObserver(this);
     _metadataSubscription?.cancel();
     _bannerController.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      unawaited(_refreshNotificationCount());
+    }
+  }
+
+  void _setNotificationCount(int count) {
+    if (!sessionActive || !_apiService.session.hasSession) return;
+    _countGeneration++;
+    setState(() => _notificationCount = count);
+  }
+
+  Future<bool> _refreshNotificationCount() => _countRefresh ??=
+      _loadNotificationCount().whenComplete(() => _countRefresh = null);
+
+  Future<bool> _loadNotificationCount() async {
+    if (!sessionActive || !_apiService.session.hasSession) return false;
+    final generation = ++_countGeneration;
+    try {
+      final owner = await _apiService.session.snapshot();
+      if (!sessionActive || !_apiService.session.owns(owner)) return false;
+      final result = await _apiService.notificationCount(owner);
+      if (sessionActive &&
+          _apiService.session.owns(owner) &&
+          generation == _countGeneration &&
+          result.isSuccess) {
+        _setNotificationCount(result.data!);
+      }
+      return result.isSuccess;
+    } catch (_) {
+      // The inbox offers manual refresh; do not assume failure means zero.
+      return false;
+    }
+  }
+
+  Widget _notificationBell() {
+    final enabled =
+        sessionActive && _isLoggedIn && _apiService.session.hasSession;
+    final count = enabled ? (_notificationCount ?? 0) : 0;
+    return IconButton(
+      color: Colors.white,
+      disabledColor: Colors.white54,
+      tooltip: enabled ? 'Notifikasi' : 'Notifikasi (login diperlukan)',
+      onPressed: enabled
+          ? () => _openPage(
+              NotifikasiScreen(
+                api: _apiService,
+                onUnreadChanged: _setNotificationCount,
+              ),
+            )
+          : null,
+      icon: Badge(
+        isLabelVisible: count > 0,
+        backgroundColor: Colors.red.shade700,
+        textColor: Colors.white,
+        label: Text(count > 9 ? '9+' : '$count'),
+        child: const Icon(Icons.notifications_outlined),
+      ),
+    );
   }
 
   Future<void> _checkLoginStatus() async {
@@ -278,13 +496,21 @@ class _HomeScreenState extends State<_HomeScreenContent>
     }
   }
 
-  Future<void> _openPage(Widget page) async {
+  Future<void> _openPage(
+    Widget page, {
+    BuildContext? origin,
+    bool private = false,
+  }) async {
     if (!sessionActive || _routeOpen || _sosOpen || _externalInfoOpen) return;
     _routeOpen = true;
     FocusManager.instance.primaryFocus?.unfocus();
     try {
+      if (private && !stateSession.hasSession) {
+        await VisitorAccess.require(origin ?? context, _apiService);
+        return;
+      }
       await Navigator.push(
-        context,
+        origin ?? context,
         MaterialPageRoute<void>(builder: (_) => page),
       );
     } finally {
@@ -300,7 +526,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
       ServiceGroup group,
       int order,
       Widget page, {
-      bool private = true,
+      bool private = false,
     }) => HomeService(
       id: id,
       label: label,
@@ -308,7 +534,8 @@ class _HomeScreenState extends State<_HomeScreenContent>
       group: group,
       order: order,
       requiresSession: private,
-      onTap: () => _openPage(page),
+      onTap: () => _openPage(page, private: private),
+      onOpen: (origin) => _openPage(page, origin: origin, private: private),
     );
     return [
       HomeService.perizinan(onTap: () => _openPage(const PerizinanScreen())),
@@ -322,7 +549,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
       ),
       item(
         'market',
-        'Pasar Ikan',
+        'Pasar Produk',
         'pasar',
         ServiceGroup.primary,
         1,
@@ -364,11 +591,11 @@ class _HomeScreenState extends State<_HomeScreenContent>
         ),
       item(
         'orders',
-        'Pesanan Grosir',
+        'Pesanan',
         'pesanan',
         ServiceGroup.secondary,
         3,
-        PreOrderScreen(api: _apiService, view: PreOrderView.history),
+        PesananScreen(api: _apiService),
       ),
       item(
         'photo',
@@ -377,6 +604,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
         ServiceGroup.secondary,
         4,
         AiFishoScreen(api: _apiService),
+        private: true,
       ),
       item(
         'my-forum',
@@ -385,6 +613,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
         ServiceGroup.secondary,
         5,
         ForumScreen(api: _apiService, mine: true),
+        private: true,
       ),
       item(
         'news',
@@ -416,7 +645,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
         'konsultasi',
         ServiceGroup.additional,
         2,
-        const ConsultationScreen(),
+        ConsultationScreen(api: _apiService),
         private: false,
       ),
       item(
@@ -436,6 +665,11 @@ class _HomeScreenState extends State<_HomeScreenContent>
         onTap: () {
           if (!_routeOpen) _openSos();
         },
+        onOpen: (origin) => VisitorAccess.open(
+          origin,
+          _apiService,
+          SosScreen(api: _apiService),
+        ),
       ),
     ];
   }
@@ -478,6 +712,19 @@ class _HomeScreenState extends State<_HomeScreenContent>
   );
 
   Widget _buildBeranda() {
+    final colors = Theme.of(context).colorScheme;
+    return RefreshIndicator(
+      triggerMode: RefreshIndicatorTriggerMode.onEdge,
+      edgeOffset: MediaQuery.paddingOf(context).top,
+      color: colors.primary,
+      backgroundColor: colors.surface,
+      semanticsLabel: 'Memuat ulang Beranda',
+      onRefresh: _refreshHome,
+      child: _buildBerandaScroll(),
+    );
+  }
+
+  Widget _buildBerandaScroll() {
     _userName = _apiService.session.metadata['user_name'] ?? 'Pembudidaya';
     _fotoProfil =
         referenceImage({
@@ -489,6 +736,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
       top: false,
       child: SingleChildScrollView(
         key: const Key('home-scroll'),
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 88),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         child: Column(
@@ -552,13 +800,13 @@ class _HomeScreenState extends State<_HomeScreenContent>
                                         Text(
                                           _isLoggedIn
                                               ? 'Hallo, $_userName '
-                                              : 'Selamat datang',
+                                              : 'Hallo, Pengunjung',
                                           style: const TextStyle(
                                             color: Colors.white,
                                           ),
                                         ),
                                         const Text(
-                                          'Kabupaten Indramayu',
+                                          'Diskanla Kab.Indramayu',
                                           style: TextStyle(
                                             fontSize: 12,
                                             color: Colors.white,
@@ -567,22 +815,18 @@ class _HomeScreenState extends State<_HomeScreenContent>
                                       ],
                                     ),
                                   ),
-                                  IconButton(
-                                    color: Colors.white,
-                                    tooltip: _isLoggedIn
-                                        ? 'Notifikasi'
-                                        : 'Login',
-                                    onPressed: () => _openPage(
-                                      _isLoggedIn
-                                          ? NotifikasiScreen(api: _apiService)
-                                          : const LoginScreen(),
+                                  if (_isLoggedIn)
+                                    _notificationBell()
+                                  else
+                                    IconButton(
+                                      color: Colors.white,
+                                      tooltip: 'Masuk',
+                                      onPressed: () => VisitorAccess.login(
+                                        context,
+                                        _apiService,
+                                      ),
+                                      icon: const Icon(Icons.login),
                                     ),
-                                    icon: Icon(
-                                      _isLoggedIn
-                                          ? Icons.notifications_outlined
-                                          : Icons.login,
-                                    ),
-                                  ),
                                 ],
                               ),
                               if (_isLoggedIn)
@@ -654,6 +898,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
                 children: [
                   _heading('Layanan utama'),
                   ServiceGrid(
+                    usePastels: true,
                     services: services
                         .where((s) => s.group == ServiceGroup.primary)
                         .toList(),
@@ -719,8 +964,8 @@ class _HomeScreenState extends State<_HomeScreenContent>
                       },
                     ),
                   ),
-                  _heading('Cari Layanan Sesuai Kebutuhanmu'),
-                  PersonaChoices(
+                  const SizedBox(height: 16),
+                  PersonaDiscoveryPanel(
                     onSelected: (persona) => _openDiscovery(
                       PersonaDetailScreen(persona: persona, services: services),
                     ),
@@ -733,7 +978,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
                       0 => AnalysisScreen(api: _apiService),
                       1 => PasarScreen(api: _apiService),
                       2 => ForumScreen(api: _apiService),
-                      _ => const ConsultationScreen(),
+                      _ => ConsultationScreen(api: _apiService),
                     }),
                   ),
                   _heading('Panduan Aplikasi'),
@@ -800,7 +1045,12 @@ class _HomeScreenState extends State<_HomeScreenContent>
                       onTap: () => _openPage(BeritaScreen(api: _apiService)),
                     ),
                   ),
-                  HomeNewsPreview(api: _apiService, openPage: _openPage),
+                  HomeNewsPreview(
+                    api: _apiService,
+                    openPage: _openPage,
+                    future: _newsList,
+                    retry: () => _newsList = _loadNews(),
+                  ),
                   _heading('Analisa Komoditas'),
                   TextButton(
                     onPressed: () =>
@@ -809,7 +1059,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
                   ),
                   ReferenceListBuilder(
                     future: _fishList,
-                    retry: () => _loadReference(_apiService.fetchFishTypes),
+                    retry: () => _fishList = _loadFish(),
                     builder: (context, snapshot) {
                       if (snapshot.connectionState == ConnectionState.waiting) {
                         return Center(
@@ -923,9 +1173,9 @@ class _HomeScreenState extends State<_HomeScreenContent>
       _buildBeranda(),
       BeritaScreen(api: _apiService),
       PasarScreen(api: _apiService),
-      _isLoggedIn ? ProfilScreen(api: _apiService) : const LoginScreen(),
+      if (_isLoggedIn) ProfilScreen(api: _apiService),
     ];
-    return Scaffold(
+    final scaffold = Scaffold(
       body: pages[_selectedIndex],
       floatingActionButton: _selectedIndex == 0
           ? GombyangButton(
@@ -945,6 +1195,10 @@ class _HomeScreenState extends State<_HomeScreenContent>
             return;
           }
           if (_sosOpen || _routeOpen || _catalogOpen || _externalInfoOpen) {
+            return;
+          }
+          if (index == 4 && !stateSession.hasSession) {
+            VisitorAccess.require(context, _apiService);
             return;
           }
           setState(() => _selectedIndex = index < 2 ? index : index - 1);
@@ -980,6 +1234,18 @@ class _HomeScreenState extends State<_HomeScreenContent>
           ),
         ],
       ),
+    );
+    if (kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        ModalRoute.of(context)?.isFirst != true) {
+      return scaffold;
+    }
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_handleAndroidBack());
+      },
+      child: scaffold,
     );
   }
 }

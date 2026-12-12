@@ -1,3 +1,5 @@
+import 'market_order.dart';
+
 /// Integer hundredths keep validation and display independent of binary doubles.
 int? preOrderHundredths(String text) {
   if (!RegExp(r'^[0-9]{1,8}(,[0-9]{1,2})?$').hasMatch(text)) return null;
@@ -18,8 +20,7 @@ bool preOrderDateValid(String text) {
 
 const preOrderTonError =
     'Isi tonase > 0 hingga 99999999,99; koma desimal, maksimal 2 angka, tanpa pemisah ribuan.';
-const preOrderDateError =
-    'Isi tanggal kalender YYYY-MM-DD, hari ini atau sesudahnya menurut server.';
+const preOrderDateError = 'Pilih tanggal pengambilan hari ini atau sesudahnya.';
 
 int _integer(Object? value, {bool zero = false}) {
   if (value is! int || value < (zero ? 0 : 1)) {
@@ -40,18 +41,25 @@ class PreOrder {
     this.updatedAt,
     this.confirmedAt,
     this.canConfirm,
+    this.canMarkPaid,
+    this.productName,
+    this.buyer,
+    this.buyerName,
+    this.sellerName,
+    this.sellerWhatsApp,
   );
   final int id, userId, pasarId, hundredths;
   final String pickupDate, paymentStatus;
   final String? createdAt, updatedAt;
   final String? confirmedAt;
-  final bool canConfirm;
+  final bool canConfirm, canMarkPaid;
+  final String? productName;
+  final MarketBuyer? buyer;
+  final String? buyerName, sellerName, sellerWhatsApp;
+  bool get paid => paymentStatus == marketPaid;
   String get tonnage =>
       '${hundredths ~/ 100},${(hundredths % 100).toString().padLeft(2, '0')}';
-  String get statusLabel =>
-      const ['Belum Bayar', 'DP', 'Lunas'].contains(paymentStatus)
-      ? paymentStatus
-      : 'Status belum dikenal';
+  String get statusLabel => marketPaymentLabel(paymentStatus);
 
   static PreOrder parse(Object? raw) {
     if (raw is! Map) throw const FormatException();
@@ -88,6 +96,14 @@ class PreOrder {
       timestamp('updated_at'),
       timestamp('confirmed_at'),
       raw['can_confirm'] == true,
+      raw['can_mark_paid'] == true,
+      raw['product_name'] is String ? raw['product_name'] as String : null,
+      MarketBuyer.parse(raw['buyer']),
+      raw['buyer_name'] is String ? raw['buyer_name'] as String : null,
+      raw['seller_name'] is String ? raw['seller_name'] as String : null,
+      raw['seller_whatsapp'] is String
+          ? raw['seller_whatsapp'] as String
+          : null,
     );
   }
 }

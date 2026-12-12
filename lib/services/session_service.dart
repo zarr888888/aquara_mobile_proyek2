@@ -47,6 +47,12 @@ class SessionService {
   bool owns(SessionSnapshot snapshot) =>
       !_disposed && hasSession && snapshot.revision == _revision;
 
+  /// For mixed-access reads: anonymous snapshots have no private ownership.
+  bool matches(SessionSnapshot snapshot) =>
+      !_disposed &&
+      snapshot.revision == _revision &&
+      snapshot.isAuthenticated == hasSession;
+
   Map<String, String> _minimumMetadata(Map<String, dynamic> user) =>
       Map.unmodifiable({
         'user_id': user['id'].toString(),

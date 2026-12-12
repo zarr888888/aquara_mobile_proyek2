@@ -1,7 +1,10 @@
 import '../models/asisten_chat.dart';
+import 'api_client.dart';
 import 'api_result.dart';
 import 'auth_service.dart';
 import 'session_service.dart';
+
+const _assistantUnavailable = 'Asisten sedang tidak tersedia. Coba lagi nanti.';
 
 /// Only non-content metadata survives closing a screen. Weak session keys and
 /// revision checks prevent cooldowns/in-flight mutations crossing logins.
@@ -57,7 +60,8 @@ mixin AsistenApi on AuthService {
     Map<String, Object?>? body,
     Map<String, String>? query,
   }) async {
-    if (!session.owns(owner)) {
+    final visitor = method == 'POST' && !owner.isAuthenticated;
+    if (visitor ? !session.matches(owner) : !session.owns(owner)) {
       return ApiResult.failure(
         ApiFailure(
           kind: owner.isAuthenticated
@@ -80,12 +84,13 @@ mixin AsistenApi on AuthService {
     }
     final result = await authClient.request(
       method,
-      path,
+      visitor ? 'visitor/$path' : path,
+      access: visitor ? ApiAccess.public : ApiAccess.private,
       expectedSession: owner,
       body: body,
       query: query,
     );
-    if (!session.owns(owner)) {
+    if (!session.matches(owner)) {
       return ApiResult.failure(
         ApiFailure(kind: ApiErrorKind.staleSession, message: 'Sesi berubah.'),
         statusCode: result.statusCode,
@@ -98,7 +103,9 @@ mixin AsistenApi on AuthService {
       ApiFailure(
         kind: failure.kind,
         message: switch (failure.kind) {
-          ApiErrorKind.server when method == 'POST' => 'Asisten belum tersedia',
+          ApiErrorKind.server when method == 'POST' => _assistantUnavailable,
+          ApiErrorKind.network ||
+          ApiErrorKind.timeout when visitor => _assistantUnavailable,
           ApiErrorKind.forbidden ||
           ApiErrorKind.notFound => 'Chat tidak tersedia.',
           ApiErrorKind.validation => asistenMessageError,
@@ -118,6 +125,7 @@ mixin AsistenApi on AuthService {
   ApiResult<AsistenChat> _chat(
     ApiResult<Object?> result, {
     bool post = false,
+    int? localId,
     int? id,
   }) {
     if (!result.isSuccess) {
@@ -125,12 +133,26 @@ mixin AsistenApi on AuthService {
     }
     final raw = result.data;
     try {
-      if (result.statusCode != (post ? 201 : 200) ||
+      if (result.statusCode != (post && localId == null ? 201 : 200) ||
           raw is! Map ||
           raw['success'] != true) {
         throw const FormatException();
       }
-      final chat = AsistenChat.parse(raw['data'], post: post);
+      final data = raw['data'];
+      // A stale or misconfigured backend must not surface a simulated guest reply.
+      if (localId != null && data is Map && data['is_mock'] == true) {
+        return ApiResult.failure(
+          ApiFailure(kind: ApiErrorKind.server, message: _assistantUnavailable),
+          statusCode: result.statusCode,
+        );
+      }
+      if (localId != null && (data is! Map || data['is_mock'] != false)) {
+        throw const FormatException();
+      }
+      final chat = AsistenChat.parse(
+        localId != null && data is Map ? {...data, 'id': localId} : data,
+        post: post,
+      );
       if (id != null && chat.id != id) throw const FormatException();
       return ApiResult.success(data: chat, statusCode: result.statusCode);
     } on FormatException {
@@ -141,6 +163,7 @@ mixin AsistenApi on AuthService {
   Future<ApiResult<AsistenChat>> sendAsisten(
     String message, {
     required SessionSnapshot expectedSession,
+    int? visitorMessageId,
   }) async {
     if (!asistenMessageValid(message)) {
       return ApiResult.failure(
@@ -172,6 +195,9 @@ mixin AsistenApi on AuthService {
           body: {'message': message},
         ),
         post: true,
+        localId: expectedSession.isAuthenticated
+            ? null
+            : (visitorMessageId ?? 1),
       );
     } finally {
       gate.sending = false;

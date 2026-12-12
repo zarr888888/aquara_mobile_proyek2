@@ -6,7 +6,6 @@ import 'package:aquara_mobile/screens/pre_order_screen.dart';
 import 'package:aquara_mobile/screens/retail_screen.dart';
 import 'package:aquara_mobile/services/retail_api.dart';
 import 'package:aquara_mobile/screens/pasar_screen.dart';
-import 'package:aquara_mobile/screens/login_screen.dart';
 import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_result.dart';
 import 'package:aquara_mobile/services/api_service.dart';
@@ -68,7 +67,7 @@ void main() {
     handler = (r) async {
       if (r.url.path.endsWith('pasars')) {
         return envelope([
-          {...product(), 'tipe_penjualan': 'grosir'},
+          {...product(owner: 2), 'tipe_penjualan': 'grosir'},
         ]);
       }
       return envelope(
@@ -388,11 +387,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> fill(WidgetTester tester) async {
-    await tester.enterText(find.byKey(const Key('order-tonnage')), '2,50');
-    await tester.enterText(find.byKey(const Key('order-date')), '2026-10-20');
-  }
-
   Future<void> tap(WidgetTester tester, Finder finder) async {
     await tester.ensureVisible(finder);
     await tester.pump();
@@ -403,6 +397,26 @@ void main() {
     expect(finder.hitTestable(), findsOneWidget);
     await tester.tap(finder);
     await tester.pumpAndSettle();
+  }
+
+  Future<void> fill(WidgetTester tester) async {
+    await tester.enterText(find.byKey(const Key('order-tonnage')), '2,50');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final date = find.byKey(const Key('order-date'));
+    await Scrollable.ensureVisible(tester.element(date), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getCenter(date));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(CalendarDatePicker),
+        matching: find.text('20'),
+      ),
+    );
+    await tester.tap(find.text('Pilih'));
+    await tester.pumpAndSettle();
+    expect(find.text('20/10/2026'), findsOneWidget);
   }
 
   orderWidget('double submit one POST, success and detail fetch', (
@@ -425,7 +439,7 @@ void main() {
     expect(find.text('Pengajuan berhasil dicatat.'), findsOneWidget);
     await tap(tester, find.text('Lihat detail pesanan'));
     expect(requests.last.url.path, '/api/pre-order/1');
-    expect(find.text('Status pembayaran: Belum Bayar'), findsOneWidget);
+    expect(find.text('Status pembayaran: Belum bayar'), findsOneWidget);
   });
   for (final failure in ['network', '500', '503', 'malformed']) {
     orderWidget('uncertain $failure no automatic retry', (tester) async {
@@ -507,7 +521,7 @@ void main() {
     ) async {
       await session.invalidate(owner);
       await mount(tester, view: view);
-      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('Login diperlukan'), findsOneWidget);
       expect(requests, isEmpty);
     });
     orderWidget('logout $view removes private screen and back access', (
@@ -517,11 +531,11 @@ void main() {
       if (view == PreOrderView.form) await fill(tester);
       await session.invalidate(await session.snapshot());
       await tester.pumpAndSettle();
-      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('Hallo, Pengunjung'), findsOneWidget);
       expect(find.byType(PreOrderScreen), findsNothing);
       expect(find.text('2,50'), findsNothing);
       expect(
-        Navigator.of(tester.element(find.byType(LoginScreen))).canPop(),
+        Navigator.of(tester.element(find.text('Hallo, Pengunjung'))).canPop(),
         isFalse,
       );
     });
@@ -544,15 +558,25 @@ void main() {
     handler = (r) async =>
         envelope(r.url.path.endsWith('pasars') ? [] : page([]));
     await mount(tester, screen: PasarScreen(api: api));
-    await tap(tester, find.byTooltip('Riwayat pre-order'));
+    await tap(tester, find.byTooltip('Pesanan'));
+    await tap(tester, find.text('Pesanan Grosir'));
     expect(find.text('Belum ada pesanan.'), findsOneWidget);
   });
-  orderWidget('own grosir zero stock allowed entry, eceran no entry', (
+  orderWidget('only another seller’s grosir product can open pre-order', (
     tester,
   ) async {
     await mount(tester, screen: PasarScreen(api: api));
     await tap(tester, find.text('Ajukan pre-order'));
     expect(find.byKey(const Key('order-tonnage')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    handler = (_) async => envelope([
+      {...product(), 'tipe_penjualan': 'grosir'},
+    ]);
+    await mount(tester, screen: PasarScreen(api: api));
+    expect(find.text('Ajukan pre-order'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await mount(tester);
+    expect(find.byKey(const Key('order-tonnage')), findsNothing);
     await tester.pumpWidget(const SizedBox());
     handler = (_) async => envelope([product()]);
     await mount(tester, screen: PasarScreen(api: api));
@@ -600,15 +624,13 @@ void main() {
     );
     await tester.enterText(find.byType(TextField), '1,250');
     await tap(tester, find.text('Pesan kepada penjual'));
-    expect(find.textContaining('Total Rp 1253'), findsOneWidget);
-    expect(
-      find.textContaining('Menunggu konfirmasi · Belum Bayar'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Total Rp 1.253'), findsOneWidget);
+    expect(find.text('Menunggu konfirmasi penjual'), findsOneWidget);
+    expect(find.text('Status pembayaran: Belum bayar'), findsOneWidget);
     expect(find.text('Konfirmasi pesanan'), findsNothing);
   });
   orderWidget(
-    'eceran: penjual melihat pesanan masuk dan mengonfirmasi tanpa pelunasan',
+    'eceran: penjual bisa melihat pembeli, mengonfirmasi dan mencatat pelunasan',
     (tester) async {
       final row = {
         'id': 12,
@@ -622,28 +644,91 @@ void main() {
         'total_harga': 1000,
         'confirmed_at': null,
         'status_bayar': 'Belum Bayar',
+        'buyer': {'name': 'Pembeli Uji', 'whatsapp': '081234500002'},
+        'can_mark_paid': true,
       };
       handler = (r) async {
-        if (r.method == 'GET') {
+        if (r.method == 'GET' && r.url.path.endsWith('/retail-orders')) {
           return envelope({
             'current_page': 1,
             'last_page': 1,
             'data': [row],
           });
         }
+        if (r.method == 'GET') {
+          expect(r.url.path, '/api/retail-orders/12');
+          return envelope(row);
+        }
         expect(r.method, 'PUT');
+        if (r.url.path.endsWith('/payment-confirmation')) {
+          expect(r.body, isEmpty);
+          return envelope({
+            ...row,
+            'status_bayar': 'Lunas',
+            'can_mark_paid': false,
+          });
+        }
         expect(r.url.path, '/api/retail-orders/12/confirmation');
-        return envelope({...row, 'confirmed_at': '2026-11-24T04:00:00Z'});
+        row['confirmed_at'] = '2026-11-24T04:00:00Z';
+        return envelope(row);
       };
       await mount(tester, screen: RetailScreen(api: api));
+      expect(find.text('Pembeli: Pembeli Uji'), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('retail-order-12')));
+      expect(find.text('WhatsApp pembeli: 081234500002'), findsOneWidget);
       await tap(tester, find.text('Konfirmasi pesanan'));
-      expect(
-        find.textContaining('Dikonfirmasi penjual · Belum Bayar'),
-        findsOneWidget,
-      );
+      expect(find.text('Dikonfirmasi penjual'), findsOneWidget);
+      expect(find.text('Status pembayaran: Belum bayar'), findsOneWidget);
       expect(find.text('Konfirmasi pesanan'), findsNothing);
+      await tap(tester, find.text('Tandai sudah dibayar'));
+      await tester.tap(find.text('Ya, sudah dibayar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Status pembayaran: Sudah dibayar'), findsOneWidget);
+      expect(find.text('Tandai sudah dibayar'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Selesai'), findsOneWidget);
     },
   );
+
+  orderWidget('grosir: only seller can record payment and update history', (
+    tester,
+  ) async {
+    final row = {
+      ...order(),
+      'user_id': 2,
+      'product_name': 'Kerupuk ikan',
+      'buyer': {'name': 'Pembeli Grosir', 'whatsapp': '081234500004'},
+      'can_mark_paid': true,
+    };
+    handler = (r) async {
+      if (r.url.path.endsWith('/pre-order')) return envelope(page([row]));
+      if (r.method == 'GET') return envelope(row);
+      expect(r.url.path, '/api/pre-order/1/payment-confirmation');
+      expect(r.body, isEmpty);
+      return envelope({
+        ...row,
+        'status_bayar': 'Lunas',
+        'can_mark_paid': false,
+      });
+    };
+    await mount(tester, view: PreOrderView.history);
+    expect(find.text('Pembeli: Pembeli Grosir'), findsOneWidget);
+    await tap(tester, find.byKey(const ValueKey('order-1')));
+    expect(find.text('Hubungi pembeli'), findsOneWidget);
+    await tap(tester, find.text('Tandai sudah dibayar'));
+    await tester.tap(find.text('Batal'));
+    await tester.pumpAndSettle();
+    expect(requests.where((r) => r.method == 'PUT'), isEmpty);
+    await tap(tester, find.text('Tandai sudah dibayar'));
+    await tester.tap(find.text('Ya, sudah dibayar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Status pembayaran: Sudah dibayar'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Selesai'), findsOneWidget);
+    expect(find.text('Belum lunas'), findsNothing);
+  });
 
   for (final header in ['seconds', 'date', 'none']) {
     orderWidget('429 $header deadline lifecycle and disposal', (tester) async {

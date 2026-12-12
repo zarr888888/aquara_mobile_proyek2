@@ -14,7 +14,7 @@ class MarketPriceScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SessionBoundary(
     api: api,
-    private: true,
+    private: false,
     builder: (_) => _MarketPriceScreenContent(api: api),
   );
 }

@@ -35,6 +35,10 @@ Map<String, dynamic> product({int id = 10, int? owner = 1}) => {
 http.Response listResponse(List<Object?> data) =>
     http.Response(jsonEncode({'success': true, 'data': data}), 200);
 
+final _refreshButton = find.byWidgetPredicate(
+  (widget) => widget is IconButton && widget.tooltip == 'Muat ulang Pasar',
+);
+
 void main() {
   late SessionService session;
   late ApiService api;
@@ -319,14 +323,14 @@ void main() {
     ]);
     await tester.pumpWidget(MaterialApp(home: PasarScreen(api: api)));
     await tester.pumpAndSettle();
-    expect(find.byType(PopupMenuButton<String>), findsOneWidget);
+    expect(find.byTooltip('Opsi jualan'), findsOneWidget);
     expect(find.text('<b>Ikan sehat</b>'), findsWidgets);
     await tester.tap(find.text('Semua kategori').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('laut').last);
     await tester.pumpAndSettle();
     expect(find.text('Lele 10'), findsNothing);
-    expect(find.byType(PopupMenuButton<String>), findsNothing);
+    expect(find.byTooltip('Opsi jualan'), findsNothing);
     final image =
         tester.widget<Image>(find.byType(Image).first).image as NetworkImage;
     expect(image.url, 'https://res.cloudinary.com/demo/image.png');
@@ -394,6 +398,30 @@ void main() {
     }
     expect(requests, isEmpty);
   });
+  testWidgets('header refresh reloads Pasar directly without a menu', (
+    tester,
+  ) async {
+    await initialize();
+    await tester.pumpWidget(MaterialApp(home: PasarScreen(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('Lele 10'), findsOneWidget);
+    expect(find.byTooltip('Opsi Pasar Produk'), findsNothing);
+    final refresh = find.byTooltip('Muat ulang Pasar');
+    expect(
+      find.descendant(of: refresh, matching: find.byIcon(Icons.refresh)),
+      findsOneWidget,
+    );
+    handler = (_) async => listResponse([product(id: 11)]);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(find.text('Lele 10'), findsNothing);
+    expect(find.text('Lele 11'), findsOneWidget);
+    expect(requests.map((r) => '${r.method} ${r.url.path}'), [
+      'GET /api/pasars',
+      'GET /api/pasars',
+    ]);
+  });
+
   testWidgets('429 local cooldown blocks refresh without retry', (
     tester,
   ) async {
@@ -402,16 +430,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: PasarScreen(api: api)));
     await tester.pumpAndSettle();
     expect(find.textContaining('Jeda lokal'), findsOneWidget);
-    expect(
-      tester
-          .widget<IconButton>(
-            find.byWidgetPredicate(
-              (w) => w is IconButton && w.tooltip == 'Muat ulang Pasar',
-            ),
-          )
-          .onPressed,
-      isNull,
-    );
+    expect(tester.widget<IconButton>(_refreshButton).onPressed, isNull);
     await tester.pump(const Duration(seconds: 3));
     expect(requests, hasLength(1));
     await tester.pumpWidget(const SizedBox());
@@ -472,7 +491,7 @@ void main() {
     };
     await tester.pumpWidget(MaterialApp(home: PasarScreen(api: api)));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.tap(find.byTooltip('Opsi jualan'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Hapus Jualan'));
     await tester.pumpAndSettle();
@@ -540,21 +559,13 @@ void main() {
       now = now.add(const Duration(seconds: 70));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
-      expect(
-        tester
-            .widget<IconButton>(
-              find.byWidgetPredicate(
-                (w) => w is IconButton && w.tooltip == 'Muat ulang Pasar',
-              ),
-            )
-            .onPressed,
-        isNotNull,
-      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(_refreshButton).onPressed, isNotNull);
       expect(requests, hasLength(1));
       await tester.pumpWidget(const SizedBox());
     });
   }
-  testWidgets('direct private list add edit reject guest before requests', (
+  testWidgets('direct public list is readable; add and edit reject guest', (
     tester,
   ) async {
     await initialize();
@@ -568,9 +579,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('SIMPAN PERUBAHAN'), findsNothing);
       expect(find.text('POSTING JUALAN SEKARANG'), findsNothing);
-      expect(find.text('Lele 10'), findsNothing);
+      if (screen is PasarScreen) {
+        expect(find.text('Lele 10'), findsOneWidget);
+      } else {
+        expect(find.text('Login diperlukan'), findsOneWidget);
+        expect(find.text('Lele 10'), findsNothing);
+      }
     }
-    expect(requests, isEmpty);
+    expect(requests.single.method, 'GET');
+    expect(requests.single.url.path, '/api/visitor/pasars');
+    expect(requests.single.headers['Authorization'], isNull);
   });
   testWidgets('late edit A success cannot restore draft or pop B', (
     tester,
@@ -625,7 +643,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.ensureVisible(
-          find.text(edit ? 'SIMPAN PERUBAHAN' : 'NEGO VIA WHATSAPP'),
+          edit ? find.text('SIMPAN PERUBAHAN') : find.byTooltip('Opsi jualan'),
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

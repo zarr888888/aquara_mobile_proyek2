@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -34,6 +35,90 @@ class SosPhoto {
 }
 
 mixin SosApi on AuthService {
+  Future<ApiResult<SosReview>> sendSosReview(
+    int id, {
+    required SessionSnapshot expectedSession,
+    required int rating,
+    required String comment,
+  }) => _readSosData(
+    'POST',
+    'lapor-darurat/$id/ulasan',
+    expectedSession,
+    201,
+    SosReview.parse,
+    body: {'rating': rating, 'komentar': comment.trim()},
+  );
+
+  Future<ApiResult<Uint8List>> sosEvidence(
+    int id,
+    int event, {
+    required SessionSnapshot expectedSession,
+  }) => _sosPhotoAt(
+    'lapor-darurat/$id/riwayat-status/$event/bukti',
+    expectedSession,
+  );
+
+  Future<ApiResult<Uint8List>> sosReportPhoto(
+    int id, {
+    required SessionSnapshot expectedSession,
+  }) => _sosPhotoAt('lapor-darurat/$id/foto', expectedSession);
+
+  Future<ApiResult<Uint8List>> _sosPhotoAt(
+    String path,
+    SessionSnapshot expectedSession,
+  ) => _readSosData('GET', path, expectedSession, 200, (raw) {
+    if (raw is! Map ||
+        !const ['image/jpeg', 'image/png'].contains(raw['mime']) ||
+        raw['base64'] is! String ||
+        (raw['base64'] as String).length > 2796204) {
+      throw const FormatException();
+    }
+    final bytes = base64Decode(raw['base64'] as String);
+    if (bytes.isEmpty || bytes.length > 2048 * 1024) {
+      throw const FormatException();
+    }
+    return bytes;
+  });
+
+  Future<ApiResult<T>> _readSosData<T>(
+    String method,
+    String path,
+    SessionSnapshot owner,
+    int expectedStatus,
+    T Function(Object?) parse, {
+    Map<String, Object?>? body,
+  }) async {
+    final result = await authClient.request(
+      method,
+      path,
+      body: body,
+      expectedSession: owner,
+    );
+    if (!result.isSuccess) {
+      return ApiResult.failure(result.failure!, statusCode: result.statusCode);
+    }
+    final payload = result.data;
+    if (result.statusCode == expectedStatus &&
+        payload is Map &&
+        payload['success'] == true) {
+      try {
+        return ApiResult.success(
+          data: parse(payload['data']),
+          statusCode: expectedStatus,
+        );
+      } on FormatException {
+        // Do not expose raw data or retry mutations.
+      }
+    }
+    return ApiResult.failure(
+      ApiFailure(
+        kind: ApiErrorKind.invalidResponse,
+        message: 'Respons tidak valid. Muat ulang detail laporan.',
+      ),
+      statusCode: result.statusCode,
+    );
+  }
+
   ApiResult<T> _invalidSos<T>([int? status]) => ApiResult.failure(
     ApiFailure(
       kind: ApiErrorKind.invalidResponse,
@@ -97,6 +182,9 @@ mixin SosApi on AuthService {
     required SessionSnapshot expectedSession,
     required String type,
     required String description,
+    String? title,
+    String? manualLocation,
+    ({double latitude, double longitude})? coordinates,
     SosPhoto? photo,
   }) async {
     final errors = <String, List<String>>{
@@ -113,7 +201,17 @@ mixin SosApi on AuthService {
         ),
       );
     }
-    final fields = {'jenis_sos': type, 'deskripsi': description};
+    final fields = {
+      'jenis_sos': type,
+      'deskripsi': description,
+      if (title != null && title.trim().isNotEmpty) 'judul': title.trim(),
+      if (manualLocation != null && manualLocation.trim().isNotEmpty)
+        'lokasi_manual': manualLocation.trim(),
+      if (coordinates != null)
+        'latitude': coordinates.latitude.toStringAsFixed(6),
+      if (coordinates != null)
+        'longitude': coordinates.longitude.toStringAsFixed(6),
+    };
     final result = photo == null
         ? await authClient.request(
             'POST',
