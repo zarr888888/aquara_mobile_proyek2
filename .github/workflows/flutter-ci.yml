@@ -1,18 +1,34 @@
-name: AQUARA CI/CD Auto Build
+name: SAMUDERA Mobile Build
 
 on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Build target
+        type: choice
+        options: [android, ios, both]
+        default: android
+      send_telegram:
+        description: Send Android APKs to Telegram (otherwise offline preview only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
-    name: Build & Release AQUARA APK
+    name: Build signed Android APKs
+    if: ${{ github.event_name == 'push' || inputs.platform == 'android' || inputs.platform == 'both' }}
     runs-on: ubuntu-latest
 
     steps:
       - name: 📥 Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: ☕ Setup Java 17
         uses: actions/setup-java@v4
@@ -29,6 +45,9 @@ jobs:
 
       - name: 📦 Install Dependencies
         run: flutter pub get
+
+      - name: Validate artifact and notification scripts offline
+        run: python3 -B .github/scripts/test_mobile_ci.py
 
       - name: 🔐 Validasi dan siapkan signing CI
         shell: bash
@@ -127,126 +146,51 @@ jobs:
       - name: 🏗️ Build APK Release
         run: flutter build apk --release --split-per-abi --dart-define=SAMUDERA_API_URL=https://samudera.aquara.app/api
 
-      - name: 📤 Kirim APK ke Telegram
+      - name: Verify signature and name Android artifacts from APK metadata
+        id: android_files
         shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | grep -E '/[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -n 1)"
+          test -x "$tools/aapt2" && test -x "$tools/apksigner"
+          python3 -B .github/scripts/mobile_artifacts.py android \
+            --aapt2 "$tools/aapt2" --apksigner "$tools/apksigner" \
+            --source build/app/outputs/flutter-apk --output "$RUNNER_TEMP/samudera-android"
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.android_files.outputs.armv7_file }}
+          path: ${{ runner.temp }}/samudera-android/${{ steps.android_files.outputs.armv7_file }}
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.android_files.outputs.arm64_file }}
+          path: ${{ runner.temp }}/samudera-android/${{ steps.android_files.outputs.arm64_file }}
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.android_files.outputs.x64_file }}
+          path: ${{ runner.temp }}/samudera-android/${{ steps.android_files.outputs.x64_file }}
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Preview Telegram notification offline
+        run: python3 -B .github/scripts/telegram_mobile.py --folder "$RUNNER_TEMP/samudera-android" --commit "$GITHUB_SHA"
+
+      - name: Send APKs to Telegram (manual opt-in only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.send_telegram }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
-        run: |
-          set +x
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import re
-          import time
-          import urllib.error
-          import urllib.request
-          import uuid
-
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  return None
-
-          class TelegramFailure(Exception):
-              pass
-
-          def api_error_hint(payload):
-              # Match known errors; never print a response, URL, chat ID or token.
-              try:
-                  description = json.loads(payload).get('description', '')
-                  if not isinstance(description, str):
-                      return 'Detail respons disembunyikan.'
-                  description = description.lower()
-                  hints = (
-                      ('unauthorized', 'Token ditolak; periksa TELEGRAM_BOT_TOKEN di GitHub Secrets.'),
-                      ('chat not found', 'Chat tidak ditemukan atau tidak dapat diakses bot; periksa TELEGRAM_CHAT_ID.'),
-                      ('bot was blocked', 'Bot diblokir oleh penerima.'),
-                      ('bot was kicked', 'Bot sudah dikeluarkan dari chat tujuan.'),
-                      ('bot is not a member', 'Bot belum menjadi anggota chat tujuan.'),
-                      ('chat_send_documents_forbidden', 'Bot tidak diizinkan mengirim dokumen ke chat tujuan.'),
-                      ('not enough rights to send documents', 'Bot tidak diizinkan mengirim dokumen ke chat tujuan.'),
-                      ('not enough rights', 'Hak bot di chat tujuan tidak mencukupi.'),
-                      ('chat_write_forbidden', 'Bot tidak diizinkan menulis ke chat tujuan.'),
-                      ('file is too big', 'Ukuran dokumen ditolak Telegram.'),
-                      ('too many requests', 'Batas permintaan Telegram tercapai; tidak ada retry otomatis.'),
-                      ('not found', 'Endpoint atau token tidak ditemukan Telegram.'),
-                  )
-                  for needle, hint in hints:
-                      if needle in description:
-                          return hint
-              except Exception:
-                  pass
-              return 'Detail respons disembunyikan.'
-
-          stage = 'membaca secrets Telegram'
-          try:
-              token = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
-              chat = os.environ.get('TELEGRAM_CHAT_ID', '').strip()
-              stage = 'validasi TELEGRAM_BOT_TOKEN'
-              if not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+', token):
-                  raise TelegramFailure('Secret kosong atau format token tidak sesuai; nilai disembunyikan.')
-              stage = 'validasi TELEGRAM_CHAT_ID'
-              if not re.fullmatch(r'-?[0-9]+|@[A-Za-z0-9_]+', chat):
-                  raise TelegramFailure('Secret kosong atau format chat ID tidak sesuai; nilai disembunyikan.')
-              stage = 'validasi file APK'
-              folder = Path('build/app/outputs/flutter-apk')
-              apks = [folder / ('app-' + abi + '-release.apk')
-                      for abi in ('armeabi-v7a', 'arm64-v8a', 'x86_64')]
-              # Validate all outputs first; no broad glob can upload signing material.
-              for apk in apks:
-                  if apk.is_symlink() or not apk.is_file():
-                      raise TelegramFailure('File APK yang diharapkan tidak tersedia: ' + apk.name)
-                  size = apk.stat().st_size
-                  if not 0 < size <= 50_000_000:
-                      raise TelegramFailure('Ukuran APK di luar batas 1-50.000.000 byte: ' + apk.name)
-                  print('APK tervalidasi: ' + apk.name + '; ukuran=' + str(size) + ' byte')
-              opener = urllib.request.build_opener(NoRedirect())
-              message = os.environ.get('COMMIT_MESSAGE') or 'Build manual (workflow_dispatch)'
-              for apk in apks:
-                  stage = 'pengiriman ' + apk.name
-                  caption = 'AQUARA Mobile Build\nFile: ' + apk.name + '\nCommit: ' + message
-                  # Conservative UTF-16 limit, also safe for emoji; no Markdown interpretation.
-                  caption = caption.encode('utf-16-le')[:1800].decode('utf-16-le', errors='ignore')
-                  boundary = 'samudera-' + uuid.uuid4().hex
-                  body = bytearray()
-                  for name, value in (('chat_id', chat), ('caption', caption)):
-                      body.extend(('--' + boundary + '\r\nContent-Disposition: form-data; name="'
-                                   + name + '"\r\n\r\n' + value + '\r\n').encode('utf-8'))
-                  body.extend(('--' + boundary + '\r\nContent-Disposition: form-data; '
-                               'name="document"; filename="' + apk.name + '"\r\n'
-                               'Content-Type: application/vnd.android.package-archive\r\n\r\n').encode('ascii'))
-                  body.extend(apk.read_bytes())
-                  body.extend(('\r\n--' + boundary + '--\r\n').encode('ascii'))
-                  request = urllib.request.Request(
-                      'https://api.telegram.org/bot' + token + '/sendDocument',
-                      data=bytes(body), method='POST', headers={
-                          'Content-Type': 'multipart/form-data; boundary=' + boundary})
-                  # No retries: a timeout can mean the document was already delivered.
-                  with opener.open(request, timeout=180) as response:
-                      payload = response.read(1024 * 1024 + 1)
-                      if response.status != 200 or len(payload) > 1024 * 1024:
-                          raise TelegramFailure('Status atau ukuran respons Telegram tidak sesuai.')
-                      result = json.loads(payload)
-                      if result.get('ok') is not True or not isinstance(result.get('result'), dict):
-                          raise TelegramFailure(api_error_hint(payload))
-                  print('Telegram mengonfirmasi pengiriman: ' + apk.name)
-                  time.sleep(2)
-          except urllib.error.HTTPError as error:
-              try:
-                  hint = api_error_hint(error.read(1024 * 1024))
-              except Exception:
-                  hint = 'Detail respons disembunyikan.'
-              raise SystemExit('Tahap gagal: ' + stage + '; HTTP=' + str(error.code) + '; ' + hint) from None
-          except (urllib.error.URLError, TimeoutError):
-              raise SystemExit('Tahap gagal: ' + stage + '; gangguan koneksi atau timeout. Periksa Telegram sebelum retry manual; nilai secrets disembunyikan.') from None
-          except TelegramFailure as error:
-              raise SystemExit('Tahap gagal: ' + stage + '; ' + str(error)) from None
-          except Exception:
-              raise SystemExit('Tahap gagal: ' + stage + '; kesalahan lain, detail/token disembunyikan. Periksa Telegram sebelum retry manual.') from None
-          PY
+        run: python3 -B .github/scripts/telegram_mobile.py --folder "$RUNNER_TEMP/samudera-android" --commit "$GITHUB_SHA" --send
 
       - name: 🧹 Bersihkan material signing CI
         if: ${{ always() }}
@@ -256,3 +200,45 @@ jobs:
           set -euo pipefail
           rm -f -- android/key.properties android/app/google-services.json
           rm -rf -- "${RUNNER_TEMP:?}/samudera-signing"
+
+  verify-ios:
+    name: Verify unsigned iOS device build (not installable)
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.platform == 'ios' || inputs.platform == 'both') }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.2'
+          channel: stable
+          cache: true
+
+      - name: Prepare CocoaPods configuration in CI checkout
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          pod --version
+          python3 -B .github/scripts/test_mobile_ci.py
+          flutter pub get --enforce-lockfile
+          python3 -B .github/scripts/prepare_ios_ci.py
+
+      - name: Build for iOS devices without distribution signing
+        run: flutter build ios --release --no-codesign --no-pub --dart-define=SAMUDERA_API_URL=https://samudera.aquara.app/api
+
+      - name: Package unsigned verification artifact
+        id: ios_file
+        run: |
+          python3 -B .github/scripts/mobile_artifacts.py ios \
+            --source build/ios/iphoneos/Runner.app --output "$RUNNER_TEMP/samudera-ios"
+
+      - name: Upload unsigned verification artifact (not an IPA)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.ios_file.outputs.file }}
+          path: ${{ runner.temp }}/samudera-ios/${{ steps.ios_file.outputs.file }}
+          if-no-files-found: error
+          compression-level: 0
