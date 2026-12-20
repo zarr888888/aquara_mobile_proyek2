@@ -101,7 +101,7 @@ class _InfoDinasDetailScreenContent extends StatelessWidget {
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF009FE3).withOpacity(0.1),
+                            color: const Color(0xFF009FE3).withAlpha(26),
                             borderRadius: BorderRadius.circular(5),
                           ),
                           child: Text(

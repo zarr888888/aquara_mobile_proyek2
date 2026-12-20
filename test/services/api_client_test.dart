@@ -97,6 +97,36 @@ void main() {
     expect(result.failure?.kind, ApiErrorKind.unauthenticated);
   });
 
+  test('visitor reads and chat never send an existing bearer', () async {
+    final paths = <String>[];
+    final api = client((request) async {
+      paths.add(request.url.path);
+      expect(request.headers.containsKey('Authorization'), isFalse);
+      expect(request.followRedirects, isFalse);
+      return http.Response('{}', 200);
+    });
+
+    expect((await api.get('visitor/forum/1/comments')).isSuccess, isTrue);
+    expect((await api.post('visitor/asisten/chat')).isSuccess, isTrue);
+    expect(paths, [
+      '/api/visitor/forum/1/comments',
+      '/api/visitor/asisten/chat',
+    ]);
+  });
+
+  test('public access flag does not allow a Forum mutation', () async {
+    var sent = false;
+    final api = client((_) async {
+      sent = true;
+      return http.Response('{}', 200);
+    });
+
+    final result = await api.post('forum/1/update', access: ApiAccess.public);
+
+    expect(result.failure?.kind, ApiErrorKind.invalidRequest);
+    expect(sent, isFalse);
+  });
+
   test('private 401 clears session even for non JSON response', () async {
     final result = await client(
       (_) async => http.Response('<html>401</html>', 401),

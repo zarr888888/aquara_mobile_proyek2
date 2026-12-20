@@ -286,6 +286,7 @@ void main() {
     bool dark = false,
     bool small = false,
     DateTime Function()? clock,
+    bool useQueue = false,
   }) async {
     if (small) {
       tester.view.physicalSize = const Size(320, 1000);
@@ -303,6 +304,7 @@ void main() {
           child: child!,
         ),
         home: AiFishoScreen(
+          useQueue: useQueue,
           api: api,
           clock: clock,
           pickImage: picker ?? (_) async => photo(),
@@ -323,6 +325,131 @@ void main() {
     await tester.tap(f);
     await tester.pump();
   }
+
+  String requestIdFrom(http.Request request) => RegExp(
+    r'name="request_id"\r\n\r\n([0-9a-f-]{36})',
+  ).firstMatch(latin1.decode(request.bodyBytes))!.group(1)!;
+
+  Map<String, Object?> submission(String id, String status) => {
+    'request_id': id,
+    'status': status,
+    'consultation_id': status == 'completed' ? 61 : null,
+    'created_at': '2026-12-12T08:00:00Z',
+  };
+
+  http.Response submissionResponse(
+    String id,
+    String status, [
+    int code = 200,
+  ]) => http.Response(
+    jsonEncode({'success': true, 'data': submission(id, status)}),
+    code,
+  );
+
+  testWidgets('queued upload polls only GET and opens result inline', (
+    tester,
+  ) async {
+    await initialize();
+    late String id;
+    var checks = 0;
+    handler = (request) async {
+      if (request.method == 'POST') {
+        expect(request.url.path, '/api/ai-analysis-submissions');
+        id = requestIdFrom(request);
+        return submissionResponse(id, 'queued', 202);
+      }
+      if (request.url.path.endsWith('/$id')) {
+        return submissionResponse(
+          id,
+          ++checks == 1 ? 'processing' : 'completed',
+        );
+      }
+      expect(request.url.path, '/api/ai-consultations/61');
+      return http.Response(
+        jsonEncode({
+          'success': true,
+          'data': {
+            'id': 61,
+            'disease_detected': 'Hasil tersimpan',
+            'water_quality_status': 'Jernih',
+            'solution': 'Pantau kolam',
+          },
+        }),
+        200,
+      );
+    };
+    await open(tester, useQueue: true, small: true, dark: true);
+    await pick(tester);
+    await submit(tester);
+    await tester.pump();
+    expect(find.textContaining('Menunggu Dr. Fisho AI'), findsOneWidget);
+    expect(find.text('KIRIM ULANG FOTO YANG SAMA'), findsNothing);
+    expect(find.text('Periksa status'), findsNothing);
+    expect(requests.length, 1);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    expect(
+      find.textContaining('Dr. Fisho AI sedang menganalisis'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.text('Hasil tersimpan'), findsOneWidget);
+    expect(find.text('Hasil Diagnosa AI').hitTestable(), findsOneWidget);
+    expect(requests.map((r) => r.method), ['POST', 'GET', 'GET', 'GET']);
+    expect(
+      requests.every((r) => r.headers['Authorization'] == 'Bearer A'),
+      isTrue,
+    );
+  });
+
+  testWidgets(
+    'lost response requires manual same-ID replay and status survives reopening',
+    (tester) async {
+      await initialize();
+      late String id;
+      var count = 0;
+      handler = (request) async {
+        if (request.method == 'POST') {
+          final sent = requestIdFrom(request);
+          if (++count == 1) {
+            id = sent;
+            throw http.ClientException('simulated disconnect after acceptance');
+          }
+          expect(sent, id);
+          return submissionResponse(id, 'queued');
+        }
+        expect(request.url.path, '/api/ai-analysis-submissions');
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'data': [submission(id, 'processing')],
+            'meta': {'has_more': false},
+          }),
+          200,
+        );
+      };
+      await open(tester, useQueue: true);
+      await pick(tester);
+      await submit(tester);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Respons belum diterima'), findsOneWidget);
+      await tester.pump(const Duration(minutes: 1));
+      expect(requests.length, 1);
+      final replay = find.text('KIRIM ULANG FOTO YANG SAMA');
+      await tester.ensureVisible(replay);
+      await tester.tap(replay);
+      await tester.pump();
+      await tester.pump();
+      expect(count, 2);
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, useQueue: true);
+      await tester.tap(find.byTooltip('Status Analisis'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dr. Fisho AI sedang menganalisis'), findsOneWidget);
+      expect(requests.map((r) => r.method), ['POST', 'POST', 'GET']);
+    },
+  );
 
   testWidgets(
     'double tap locks picker and submit, plain text result, new photo clears result',

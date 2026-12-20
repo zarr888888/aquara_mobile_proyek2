@@ -115,7 +115,7 @@ class _GantiPasswordScreenState extends State<_GantiPasswordScreenContent>
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: SamuderaColors.orange.withOpacity(0.1),
+                    color: SamuderaColors.orange.withAlpha(26),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(

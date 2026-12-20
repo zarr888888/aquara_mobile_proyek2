@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../widgets/samudera_branding.dart';
 import '../widgets/auth_turnstile.dart';
+import '../widgets/action_feedback.dart';
 import '../services/api_result.dart';
 import '../services/api_service.dart';
 import '../services/mobile_password.dart';
@@ -65,8 +66,17 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
     super.dispose();
   }
 
-  void _authenticated() {
+  void _authenticated(String message) {
     _password.clear();
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      final session = _api.session;
+      final revision = session.revision;
+      showActionFeedback(
+        ScaffoldMessenger.of(context),
+        message,
+        stillRelevant: () => session.revision == revision,
+      );
+    }
     if (widget.onAuthenticated != null) {
       widget.onAuthenticated!();
       return;
@@ -189,7 +199,11 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
               );
         if (!mounted) return;
         if (result.isSuccess) {
-          _authenticated();
+          _authenticated(
+            _linkGoogle
+                ? 'Akun Google berhasil ditautkan. Anda sudah masuk.'
+                : 'Login berhasil.',
+          );
         } else if (!_linkGoogle && result.statusCode == 403) {
           await _openOtp(OtpPurpose.register, id, password: password);
         } else {
@@ -227,7 +241,7 @@ class _AuthFormScreenState extends State<AuthFormScreen> {
       );
       if (!mounted) return;
       if (result.isSuccess) {
-        _authenticated();
+        _authenticated('Login dengan Google berhasil.');
       } else if (result.statusCode == 409) {
         _message =
             'Email Google cocok dengan akun yang sudah ada. Masuk seperti biasa, atau pilih Tautkan Google dengan kata sandi akun lama.';

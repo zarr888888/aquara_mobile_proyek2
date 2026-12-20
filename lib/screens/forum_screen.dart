@@ -10,7 +10,6 @@ import '../services/session_service.dart';
 import '../widgets/forum_post_card.dart';
 import '../widgets/session_boundary.dart';
 import '../widgets/visitor_access.dart';
-import '../widgets/profile_identity.dart';
 import 'forum_comments_screen.dart';
 import '../widgets/home_services.dart';
 
@@ -204,15 +203,13 @@ class _ForumScreenState extends State<_ForumScreenContent>
   }
 
   Future<bool> _readTarget(bool afterMutation) async {
-    final generation = ++_readGeneration;
-    _loading = true;
-    _paint();
+    final generation = _beginRead();
     final result = await _api.contentDetail(
       ContentKind.forum,
       widget.target!.id,
       _owner!,
     );
-    if (!_active || generation != _readGeneration) return false;
+    if (!_isCurrentRead(generation)) return false;
     _loading = false;
     if (result.isSuccess) {
       _posts = [result.data!];
@@ -236,15 +233,13 @@ class _ForumScreenState extends State<_ForumScreenContent>
         (more && (_loading || _page >= _lastPage))) {
       return false;
     }
-    final generation = ++_readGeneration;
-    _loading = true;
-    _paint();
+    final generation = _beginRead();
     final result = await _api.fetchForumPage(
       expectedSession: _owner!,
       mine: widget.mine,
       page: more ? _page + 1 : 1,
     );
-    if (!_active || generation != _readGeneration) return false;
+    if (!_isCurrentRead(generation)) return false;
     _loading = false;
     if (result.isSuccess) {
       final data = result.data!;
@@ -268,6 +263,16 @@ class _ForumScreenState extends State<_ForumScreenContent>
     _paint();
     return result.isSuccess;
   }
+
+  int _beginRead() {
+    final generation = ++_readGeneration;
+    _loading = true;
+    _paint();
+    return generation;
+  }
+
+  bool _isCurrentRead(int generation) =>
+      _active && generation == _readGeneration;
 
   Future<bool> _mutate(
     Future<ApiResult<Object?>> Function(SessionSnapshot) action, {
@@ -301,16 +306,13 @@ class _ForumScreenState extends State<_ForumScreenContent>
     return result.isSuccess;
   }
 
-  Future<void> _delete(
-    Map<String, dynamic> item, {
-    bool comment = false,
-  }) async {
+  Future<void> _deletePost(Map<String, dynamic> item) async {
     if (!_owns(item) || _blocked) return;
     final owner = _owner!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(comment ? 'Hapus Komentar?' : 'Hapus Postingan?'),
+        title: const Text('Hapus Postingan?'),
         content: const Text('Tindakan ini tidak dapat dibatalkan.'),
         actions: [
           TextButton(
@@ -325,30 +327,22 @@ class _ForumScreenState extends State<_ForumScreenContent>
       ),
     );
     if (!_active || !stateSession.owns(owner) || confirmed != true) return;
-    await _mutate(
-      (s) => comment
-          ? _api.deleteComment(item['id'], expectedSession: s)
-          : _api.deleteForumPost(item['id'], expectedSession: s),
-    );
+    await _mutate((s) => _api.deleteForumPost(item['id'], expectedSession: s));
   }
 
-  Future<void> _editor({
-    Map<String, dynamic>? post,
-    bool comments = false,
-  }) async {
-    if (!_active || _busy || (!comments && post != null && !_owns(post))) {
-      return;
-    }
-    if (comments) {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => ForumCommentsScreen(api: _api, postId: post!['id']),
-        ),
-      );
-      if (_active) await _refresh();
-      return;
-    }
-    _draft.text = comments ? '' : post?['content'] ?? '';
+  Future<void> _openComments(Map<String, dynamic> post) async {
+    if (!_active || _busy) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ForumCommentsScreen(api: _api, postId: post['id']),
+      ),
+    );
+    if (_active) await _refresh();
+  }
+
+  Future<void> _editPost({Map<String, dynamic>? post}) async {
+    if (!_active || _busy || (post != null && !_owns(post))) return;
+    _draft.text = post?['content'] ?? '';
     _image = null;
     await showModalBottomSheet<void>(
       context: context,
@@ -360,12 +354,6 @@ class _ForumScreenState extends State<_ForumScreenContent>
         valueListenable: _updates,
         builder: (context, value, child) {
           if (!_active) return const SizedBox.shrink();
-          Map<String, dynamic>? current = post;
-          if (comments) {
-            for (final p in _posts) {
-              if (p['id'] == post!['id']) current = p;
-            }
-          }
           return SafeArea(
             child: Padding(
               padding: EdgeInsets.fromLTRB(
@@ -379,111 +367,72 @@ class _ForumScreenState extends State<_ForumScreenContent>
                 child: ListView(
                   children: [
                     Text(
-                      comments
-                          ? 'Komentar'
-                          : post == null
-                          ? 'Buat Topik Baru'
-                          : 'Edit Postingan',
+                      post == null ? 'Buat Topik Baru' : 'Edit Postingan',
                       style: GoogleFonts.poppins(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    if (comments) ...[
-                      if ((current!['comments'] as List).isEmpty)
-                        const Text('Belum ada komentar.'),
-                      for (final c in current['comments'])
-                        ListTile(
-                          title: ProfileIdentity(
-                            api: _api,
-                            profile: c['profile'],
-                            fallbackName: c['author_name'],
-                          ),
-                          subtitle: Text(c['content']),
-                          trailing: _owns(c)
-                              ? IconButton(
-                                  tooltip: 'Hapus komentar',
-                                  icon: const Icon(Icons.delete_outline),
-                                  onPressed: _blocked
-                                      ? null
-                                      : () => _delete(c, comment: true),
-                                )
-                              : null,
-                          onTap: _blocked
-                              ? null
-                              : () => _draft.text = '@${c['author_name']} ',
-                        ),
-                    ],
                     if (_message != null || _remaining > 0) _status(),
                     TextField(
                       controller: _draft,
                       minLines: 3,
                       maxLines: 6,
                       enabled: !_busy,
-                      maxLength: !comments && post != null ? null : 5000,
-                      decoration: InputDecoration(
-                        labelText: comments
-                            ? 'Tulis komentar'
-                            : 'Apa yang ingin didiskusikan?',
-                        border: const OutlineInputBorder(),
+                      maxLength: post != null ? null : 5000,
+                      decoration: const InputDecoration(
+                        labelText: 'Apa yang ingin didiskusikan?',
+                        border: OutlineInputBorder(),
                       ),
                     ),
-                    if (!comments) ...[
-                      if (_image != null)
-                        Image.file(
-                          _image!,
-                          height: 100,
-                          errorBuilder: (c, e, s) =>
-                              const Icon(Icons.broken_image),
-                        )
-                      else if (post?['image'] != null)
-                        _photo(post!['image'], height: 100),
-                      TextButton.icon(
-                        onPressed: _blocked
+                    if (_image != null)
+                      Image.file(
+                        _image!,
+                        height: 100,
+                        errorBuilder: (c, e, s) =>
+                            const Icon(Icons.broken_image),
+                      )
+                    else if (post?['image'] != null)
+                      _photo(post!['image'], height: 100),
+                    TextButton.icon(
+                      onPressed: _blocked
+                          ? null
+                          : () async {
+                              final owner = _owner!;
+                              final picked = await ImagePicker().pickImage(
+                                source: ImageSource.gallery,
+                                imageQuality: 70,
+                                maxWidth: 1280,
+                                maxHeight: 1280,
+                              );
+                              if (!_active ||
+                                  !stateSession.owns(owner) ||
+                                  !sheetContext.mounted ||
+                                  picked == null) {
+                                return;
+                              }
+                              _image = File(picked.path);
+                              _paint();
+                            },
+                      icon: const Icon(Icons.image),
+                      label: const Text('Tambahkan / Ganti Foto'),
+                    ),
+                    if (_image != null)
+                      TextButton(
+                        onPressed: _busy
                             ? null
-                            : () async {
-                                final owner = _owner!;
-                                final picked = await ImagePicker().pickImage(
-                                  source: ImageSource.gallery,
-                                  imageQuality: 70,
-                                  maxWidth: 1280,
-                                  maxHeight: 1280,
-                                );
-                                if (!_active ||
-                                    !stateSession.owns(owner) ||
-                                    !sheetContext.mounted ||
-                                    picked == null) {
-                                  return;
-                                }
-                                _image = File(picked.path);
+                            : () {
+                                _image = null;
                                 _paint();
                               },
-                        icon: const Icon(Icons.image),
-                        label: const Text('Tambahkan / Ganti Foto'),
+                        child: const Text('Batalkan gambar baru'),
                       ),
-                      if (_image != null)
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () {
-                                  _image = null;
-                                  _paint();
-                                },
-                          child: const Text('Batalkan gambar baru'),
-                        ),
-                    ],
                     ElevatedButton(
                       onPressed: _blocked || _loading
                           ? null
                           : () async {
                               final ok = await _mutate(
-                                (s) => comments
-                                    ? _api.storeComment(
-                                        post!['id'],
-                                        _draft.text,
-                                        expectedSession: s,
-                                      )
-                                    : post == null
+                                (s) => post == null
                                     ? _api.postForum(
                                         _draft.text,
                                         _image,
@@ -500,14 +449,12 @@ class _ForumScreenState extends State<_ForumScreenContent>
                               if (ok) {
                                 _draft.clear();
                                 _image = null;
-                                if (!comments) Navigator.pop(sheetContext);
+                                Navigator.pop(sheetContext);
                               }
                             },
                       child: Text(
                         _busy
                             ? 'Memproses...'
-                            : comments
-                            ? 'Kirim'
                             : post == null
                             ? 'Posting'
                             : 'Simpan Perubahan',
@@ -538,17 +485,15 @@ class _ForumScreenState extends State<_ForumScreenContent>
                   (s) => _api.toggleLikePost(post['id'], expectedSession: s),
                   likePost: post,
                 ),
-    onComments: !_active || _busy
-        ? null
-        : () => _editor(post: post, comments: true),
+    onComments: !_active || _busy ? null : () => _openComments(post),
     trailing: !_single && _owns(post)
         ? PopupMenuButton<String>(
             enabled: !_blocked && !_loading,
             onSelected: (value) {
               if (value == 'edit') {
-                _editor(post: post);
+                _editPost(post: post);
               } else {
-                _delete(post);
+                _deletePost(post);
               }
             },
             itemBuilder: (_) => const [
@@ -620,7 +565,7 @@ class _ForumScreenState extends State<_ForumScreenContent>
     floatingActionButton: _single || !stateSession.hasSession
         ? null
         : FloatingActionButton(
-            onPressed: _blocked || _loading ? null : () => _editor(),
+            onPressed: _blocked || _loading ? null : () => _editPost(),
             backgroundColor: const Color(0xFF009FE3),
             child: const Icon(Icons.add, color: Colors.white),
           ),

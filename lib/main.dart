@@ -14,11 +14,13 @@ Future<void> _stage(String name, Future<void> Function() action) async {
   if (kDebugMode) debugPrint('startup $name.start 0ms');
   try {
     await action();
-    if (kDebugMode)
+    if (kDebugMode) {
       debugPrint('startup $name.done ${timer.elapsedMilliseconds}ms');
+    }
   } catch (_) {
-    if (kDebugMode)
+    if (kDebugMode) {
       debugPrint('startup $name.failed ${timer.elapsedMilliseconds}ms');
+    }
     rethrow;
   }
 }
@@ -73,10 +75,11 @@ class _MyAppState extends State<MyApp> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (kDebugMode)
+      if (kDebugMode) {
         debugPrint(
           'startup first_frame.done ${_startupClock.elapsedMilliseconds}ms',
         );
+      }
       unawaited(_retireLegacyPush());
     });
   }
@@ -93,7 +96,7 @@ class _MyAppState extends State<MyApp> {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeNotifier,
-      builder: (_, ThemeMode currentMode, __) {
+      builder: (_, ThemeMode currentMode, _) {
         return MaterialApp(
           navigatorKey: _navigatorKey,
           debugShowCheckedModeBanner: false,

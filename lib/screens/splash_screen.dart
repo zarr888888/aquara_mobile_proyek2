@@ -114,7 +114,7 @@ class _SplashScreenState extends State<SplashScreen> {
                 Text(
                   "Solusi Digital PERIKANAN & KELAUTAN",
                   style: GoogleFonts.poppins(
-                    color: Colors.white.withOpacity(0.9),
+                    color: Colors.white.withAlpha(230),
                     fontSize: 14,
                     fontWeight: FontWeight.w500, // Medium
                     letterSpacing: 0.5,

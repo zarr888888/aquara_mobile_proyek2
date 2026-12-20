@@ -1,6 +1,7 @@
 import '../widgets/session_boundary.dart';
 import 'dart:async';
 import '../widgets/auth_turnstile.dart';
+import '../widgets/action_feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/api_result.dart';
@@ -10,7 +11,15 @@ import '../services/whatsapp_number.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
 
-enum OtpPurpose { register, login, reset, contact, delete }
+enum OtpPurpose {
+  register,
+  login,
+  reset,
+  contact,
+  delete;
+
+  bool get _requiresSession => this == contact || this == delete;
+}
 
 class OtpScreen extends StatelessWidget {
   const OtpScreen({
@@ -44,7 +53,7 @@ class OtpScreen extends StatelessWidget {
       onAuthenticated: onAuthenticated,
       cooldown: cooldown ?? AuthCooldown.instance,
     );
-    if (purpose != OtpPurpose.contact && purpose != OtpPurpose.delete) {
+    if (!purpose._requiresSession) {
       return content();
     }
     return SessionBoundary(api: api, builder: (_) => content());
@@ -81,10 +90,9 @@ class _OtpScreenState extends State<_OtpScreenContent> {
   late final _identifier = TextEditingController(text: widget.identifier);
   late final ApiService _api = widget.api ?? ApiService();
   late final int _ownerRevision = _api.session.revision;
-  bool get _private =>
-      widget.purpose == OtpPurpose.contact ||
-      widget.purpose == OtpPurpose.delete;
-  bool get _current => !_private || _ownerRevision == _api.session.revision;
+  bool get _current =>
+      !widget.purpose._requiresSession ||
+      _ownerRevision == _api.session.revision;
   bool get _waLogin => widget.purpose == OtpPurpose.login;
   bool get _waContact =>
       widget.purpose == OtpPurpose.contact && _method == 'wa';
@@ -197,8 +205,7 @@ class _OtpScreenState extends State<_OtpScreenContent> {
 
   void _error(ApiResult<Object?> result, {bool sending = false}) {
     if (result.failure?.kind == ApiErrorKind.unauthenticated) {
-      if (widget.purpose == OtpPurpose.contact ||
-          widget.purpose == OtpPurpose.delete) {
+      if (widget.purpose._requiresSession) {
         return;
       }
       Navigator.pushAndRemoveUntil(
@@ -246,6 +253,10 @@ class _OtpScreenState extends State<_OtpScreenContent> {
 
   Future<void> _verify() async {
     if (!_canVerify || !_form.currentState!.validate()) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final session = _api.session;
+    final purpose = widget.purpose;
+    final method = _method;
     setState(() {
       _busy = true;
       _message = null;
@@ -269,9 +280,32 @@ class _OtpScreenState extends State<_OtpScreenContent> {
         OtpPurpose.contact => _api.ubahKontak(_method, id, _otp.text),
         OtpPurpose.delete => _api.hapusAkun(_otp.text),
       };
+      if (purpose._requiresSession && result.isSuccess) {
+        // Successful mutations revoke this session before their future returns.
+        final expectedRevision = _ownerRevision + 1;
+        showActionFeedback(
+          messenger,
+          purpose == OtpPurpose.delete
+              ? 'Akun berhasil dihapus.'
+              : '${method == 'wa' ? 'Nomor WhatsApp' : 'Email'} berhasil diubah. Silakan masuk kembali.',
+          stillRelevant: () =>
+              !session.hasSession && session.revision == expectedRevision,
+        );
+        return;
+      }
       if (!mounted || !_current) return;
       if (result.isSuccess) {
         _otp.clear();
+        final revision = session.revision;
+        showActionFeedback(messenger, switch (purpose) {
+          OtpPurpose.register =>
+            'Akun berhasil diverifikasi. Anda sudah masuk.',
+          OtpPurpose.login => 'Login dengan WhatsApp berhasil.',
+          OtpPurpose.reset =>
+            'Kata sandi berhasil diubah. Silakan masuk kembali.',
+          OtpPurpose.contact ||
+          OtpPurpose.delete => throw StateError('Unexpected OTP result'),
+        }, stillRelevant: () => session.revision == revision);
         if (widget.purpose == OtpPurpose.register ||
             widget.purpose == OtpPurpose.login) {
           if (widget.onAuthenticated != null) {

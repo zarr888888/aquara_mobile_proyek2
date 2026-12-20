@@ -724,6 +724,90 @@ class _HomeScreenState extends State<_HomeScreenContent>
     );
   }
 
+  Widget _commodityPreview() => ReferenceListBuilder(
+    future: _fishList,
+    retry: () => _fishList = _loadFish(),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20.0),
+            child: CircularProgressIndicator(color: const Color(0xFF009FE3)),
+          ),
+        );
+      } else if (snapshot.hasError) {
+        return Container(
+          margin: const EdgeInsets.symmetric(horizontal: 24),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.errorContainer,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            children: [
+              Icon(
+                Icons.error_outline,
+                color: Theme.of(context).colorScheme.onErrorContainer,
+                size: 30,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                "Gagal terhubung ke Server.",
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onErrorContainer,
+                ),
+              ),
+            ],
+          ),
+        );
+      } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
+        return Center(
+          child: Text("Belum ada data ikan.", style: GoogleFonts.poppins()),
+        );
+      }
+
+      return ListView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: snapshot.data!.length > 2 ? 2 : snapshot.data!.length,
+        itemBuilder: (context, index) {
+          var ikan = snapshot.data![index];
+          String nama = ikan['name'] ?? 'Tanpa Nama';
+          String fcr = ikan['fcr_ratio']?.toString() ?? '-';
+          String panen = ikan['harvest_duration_days']?.toString() ?? '-';
+          var harga = ikan['market_price_per_kg'];
+          String? imageUrl = ikan['image_url'];
+
+          return GestureDetector(
+            onTap: () {
+              _openPage(
+                AnalysisScreen(
+                  api: _apiService,
+                  autoFishName: nama,
+                  autoPrice: harga.toString(),
+                  autoFcr: fcr,
+                  autoPeriod: panen,
+                ),
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: CommodityCard(
+                name: nama,
+                specs: "FCR $fcr • Panen $panen Hari",
+                price: formatRupiah(harga),
+                imageUrl: imageUrl,
+                home: true,
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+
   Widget _buildBerandaScroll() {
     _userName = _apiService.session.metadata['user_name'] ?? 'Pembudidaya';
     _fotoProfil =
@@ -1057,101 +1141,7 @@ class _HomeScreenState extends State<_HomeScreenContent>
                         _openPage(SemuaKomoditasScreen(api: _apiService)),
                     child: const Text('Semua komoditas'),
                   ),
-                  ReferenceListBuilder(
-                    future: _fishList,
-                    retry: () => _fishList = _loadFish(),
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(20.0),
-                            child: CircularProgressIndicator(
-                              color: const Color(0xFF009FE3),
-                            ),
-                          ),
-                        );
-                      } else if (snapshot.hasError) {
-                        return Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 24),
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.errorContainer,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Column(
-                            children: [
-                              Icon(
-                                Icons.error_outline,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onErrorContainer,
-                                size: 30,
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                "Gagal terhubung ke Server.",
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.poppins(
-                                  fontSize: 12,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onErrorContainer,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                        return Center(
-                          child: Text(
-                            "Belum ada data ikan.",
-                            style: GoogleFonts.poppins(),
-                          ),
-                        );
-                      }
-
-                      return ListView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: snapshot.data!.length > 2
-                            ? 2
-                            : snapshot.data!.length,
-                        itemBuilder: (context, index) {
-                          var ikan = snapshot.data![index];
-                          String nama = ikan['name'] ?? 'Tanpa Nama';
-                          String fcr = ikan['fcr_ratio']?.toString() ?? '-';
-                          String panen =
-                              ikan['harvest_duration_days']?.toString() ?? '-';
-                          var harga = ikan['market_price_per_kg'];
-                          String? imageUrl = ikan['image_url'];
-
-                          return GestureDetector(
-                            onTap: () {
-                              _openPage(
-                                AnalysisScreen(
-                                  api: _apiService,
-                                  autoFishName: nama,
-                                  autoPrice: harga.toString(),
-                                  autoFcr: fcr,
-                                  autoPeriod: panen,
-                                ),
-                              );
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: CommodityCard(
-                                name: nama,
-                                specs: "FCR $fcr • Panen $panen Hari",
-                                price: formatRupiah(harga),
-                                imageUrl: imageUrl,
-                                home: true,
-                              ),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
+                  _commodityPreview(),
 
                   const SizedBox(height: 24),
                   TextButton(

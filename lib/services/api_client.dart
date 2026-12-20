@@ -181,6 +181,9 @@ class ApiClient {
     SessionSnapshot? expectedSession,
     Duration? requestTimeout,
   }) async {
+    // Public auth/info requests never receive a bearer, even if access was left
+    // at its safe default by the caller.
+    final isPublic = _publicPaths.contains(path) || _visitorPath(method, path);
     http.BaseRequest request;
     try {
       if (requestTimeout != null && requestTimeout <= Duration.zero) {
@@ -189,9 +192,7 @@ class ApiClient {
       if (!{'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'}.contains(method)) {
         throw const FormatException();
       }
-      if (access == ApiAccess.public &&
-          !_publicPaths.contains(path) &&
-          !_visitorPath(method, path)) {
+      if (access == ApiAccess.public && !isPublic) {
         throw const FormatException();
       }
       request = build(_uri(path, query));
@@ -202,12 +203,8 @@ class ApiClient {
       );
     }
 
-    // Public auth/info requests never receive a bearer, even if access was left
-    // at its safe default by the caller.
-    final isPrivate =
-        !_publicPaths.contains(path) && !_visitorPath(method, path);
     SessionSnapshot? snapshot;
-    if (isPrivate) {
+    if (!isPublic) {
       try {
         snapshot = await _session.snapshot().timeout(timeout);
       } catch (_) {

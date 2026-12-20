@@ -75,6 +75,20 @@ class FakeAuthApi extends ApiService {
     verifiedOtp = otp;
     return response;
   }
+
+  @override
+  Future<ApiResult<Object?>> requestResetOtp(
+    String loginId,
+    String method, {
+    String? captchaToken,
+  }) async => response;
+
+  @override
+  Future<ApiResult<Object?>> resetPasswordWithOtp(
+    String loginId,
+    String otp,
+    String newPassword,
+  ) async => response;
 }
 
 void main() {
@@ -382,6 +396,8 @@ void main() {
     await tester.pump();
     expect(api.verifiedOtp, '012345');
     expect(authenticated, isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Login dengan WhatsApp berhasil.'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -433,7 +449,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, 1);
     expect(password.text, isEmpty);
+    expect(find.text('Login berhasil.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('reset success remains visible on the login screen', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OtpScreen(
+          identifier: 'uji@example.test',
+          purpose: OtpPurpose.reset,
+          method: 'email',
+          newPassword: 'contoh sandi panjang',
+          api: FakeAuthApi(),
+          cooldown: AuthCooldown(),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Kirim OTP'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).last, '012345');
+    final verify = find.widgetWithText(FilledButton, 'Verifikasi');
+    await tester.ensureVisible(verify);
+    await tester.tap(verify);
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(
+      find.text('Kata sandi berhasil diubah. Silakan masuk kembali.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('429 disables login and displays wait', (tester) async {

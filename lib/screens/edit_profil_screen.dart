@@ -208,7 +208,7 @@ class _EditProfilScreenState extends State<_EditProfilScreenContent>
                     children: [
                       CircleAvatar(
                         radius: 60,
-                        backgroundColor: indramayuBlue.withOpacity(0.1),
+                        backgroundColor: indramayuBlue.withAlpha(26),
                         child: _imageFile != null
                             ? ClipRRect(
                                 borderRadius: BorderRadius.circular(60),

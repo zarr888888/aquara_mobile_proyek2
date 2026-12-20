@@ -131,7 +131,7 @@ class _CatalogScreenState extends State<_CatalogScreenContent>
               Container(
                 padding: const EdgeInsets.all(15),
                 decoration: BoxDecoration(
-                  color: SamuderaColors.orange.withOpacity(0.1),
+                  color: SamuderaColors.orange.withAlpha(26),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(

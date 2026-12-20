@@ -451,6 +451,10 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('DWD ICON Global'), findsOneWidget);
+    expect(find.text('Sumber Open-Meteo'), findsOneWidget);
+    expect(find.text('Lisensi CC BY 4.0'), findsOneWidget);
+    expect(find.textContaining('bukan prakiraan resmi BMKG'), findsOneWidget);
+    expect(find.text('Buka prakiraan resmi BMKG'), findsOneWidget);
     expect(find.text('Prakiraan 18/10/2026 15:00 WIB'), findsOneWidget);
     expect(sent.map((r) => r.url.query), [
       'kode=XJ022',

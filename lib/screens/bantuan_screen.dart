@@ -64,7 +64,7 @@ class BantuanScreen extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.withOpacity(0.2)),
+        side: BorderSide(color: Colors.grey.withAlpha(51)),
       ),
       child: ExpansionTile(
         title: Text(

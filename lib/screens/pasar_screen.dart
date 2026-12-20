@@ -112,9 +112,11 @@ class _PasarScreenState extends State<_PasarScreenContent>
   }
 
   bool _reading = false;
+  bool _orderRouteOpening = false;
+
   Future<void> _openOrders() async {
-    if (!pasarActive || _preOrderOpening) return;
-    _preOrderOpening = true;
+    if (!pasarActive || _orderRouteOpening) return;
+    _orderRouteOpening = true;
     try {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -122,17 +124,17 @@ class _PasarScreenState extends State<_PasarScreenContent>
         ),
       );
     } finally {
-      _preOrderOpening = false;
+      _orderRouteOpening = false;
     }
   }
 
   Future<void> _openRetail(Map<String, dynamic> product) async {
-    if (!pasarActive || _preOrderOpening) return;
+    if (!pasarActive || _orderRouteOpening) return;
     if (!_isLoggedIn) {
       await VisitorAccess.require(context, _apiService);
       return;
     }
-    _preOrderOpening = true;
+    _orderRouteOpening = true;
     try {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -141,13 +143,12 @@ class _PasarScreenState extends State<_PasarScreenContent>
       );
       if (pasarActive) await _refresh();
     } finally {
-      _preOrderOpening = false;
+      _orderRouteOpening = false;
     }
   }
 
-  bool _preOrderOpening = false;
   Future<void> _openPreOrder({required int productId}) async {
-    if (!pasarActive || _preOrderOpening) return;
+    if (!pasarActive || _orderRouteOpening) return;
     if (!_isLoggedIn) {
       await VisitorAccess.require(context, _apiService);
       return;
@@ -158,7 +159,7 @@ class _PasarScreenState extends State<_PasarScreenContent>
     )) {
       return;
     }
-    _preOrderOpening = true;
+    _orderRouteOpening = true;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PreOrderScreen(
@@ -169,7 +170,7 @@ class _PasarScreenState extends State<_PasarScreenContent>
         ),
       ),
     );
-    if (pasarActive) _preOrderOpening = false;
+    if (pasarActive) _orderRouteOpening = false;
   }
 
   Future<void> _refresh({bool afterMutation = false}) async {
@@ -513,7 +514,7 @@ class _PasarScreenState extends State<_PasarScreenContent>
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withAlpha(13),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -652,10 +653,10 @@ class _PasarScreenState extends State<_PasarScreenContent>
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: SamuderaColors.orange.withOpacity(0.1),
+                    color: SamuderaColors.orange.withAlpha(26),
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
-                      color: SamuderaColors.orange.withOpacity(0.3),
+                      color: SamuderaColors.orange.withAlpha(77),
                     ),
                   ),
                   child: Row(

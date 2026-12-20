@@ -1,5 +1,6 @@
 import '../widgets/samudera_theme.dart';
 import '../widgets/session_boundary.dart';
+import '../widgets/action_feedback.dart';
 import '../widgets/profile_cooldown_state.dart';
 import 'dart:async';
 import '../models/reference_data.dart';
@@ -132,17 +133,19 @@ class _ProfilScreenState extends State<_ProfilScreenContent>
   }
 
   Future<void> _handleLogout() async {
+    if (!sessionActive) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final session = _apiService.session;
+    final revision = session.revision;
     final result = await _apiService.logout();
-    if (!mounted || !sessionActive) return;
-    if (!result.isSuccess) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Keluar lokal; pencabutan sesi server belum terkonfirmasi. ${result.failure!.message}',
-          ),
-        ),
-      );
-    }
+    showActionFeedback(
+      messenger,
+      result.isSuccess
+          ? 'Anda berhasil keluar.'
+          : 'Keluar dari perangkat ini. Pencabutan sesi di server belum terkonfirmasi.',
+      stillRelevant: () =>
+          !session.hasSession && session.revision == revision + 1,
+    );
     // SessionBoundary coordinates the single stack reset.
   }
 
@@ -358,7 +361,7 @@ class _ProfilScreenState extends State<_ProfilScreenContent>
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.15),
+                              color: Colors.white.withAlpha(38),
                               borderRadius: BorderRadius.circular(15),
                             ),
                             child: Column(
@@ -390,7 +393,7 @@ class _ProfilScreenState extends State<_ProfilScreenContent>
                                       ? 'Belum ada fokus usaha'
                                       : _fokusBudidaya,
                                   style: GoogleFonts.poppins(
-                                    color: Colors.white.withOpacity(0.9),
+                                    color: Colors.white.withAlpha(230),
                                     fontSize: 13,
                                   ),
                                 ),

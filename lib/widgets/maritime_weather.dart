@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/external_info.dart';
 import 'samudera_theme.dart';
 
@@ -9,6 +10,21 @@ const _navy = Color(0xff094874);
 const _headerBacking = Color(0xff007bb0);
 const _missing = 'Tidak tersedia';
 const _ports = {'XJ022': 'Karangsong', 'XJ021': 'Eretan'};
+final _openMeteo = Uri.https('open-meteo.com', '/');
+final _weatherLicense = Uri.https('creativecommons.org', '/licenses/by/4.0/');
+
+Future<void> _openWeatherSource(BuildContext context, Uri url) async {
+  try {
+    if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+  } catch (_) {
+    // The platform may not have a browser available.
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(content: Text('Tautan cuaca tidak dapat dibuka.')),
+  );
+}
+
 String _value(num? n, String unit) => n == null
     ? _missing
     : '${n.toString().replaceFirst(RegExp(r'\.0$'), '').replaceAll('.', ',')}$unit';
@@ -298,6 +314,41 @@ class MaritimeWeather extends StatelessWidget {
                             ),
                         ],
                         if (wait != null) Text(wait!),
+                        if (b?.source == 'Open-Meteo') ...[
+                          const Text(
+                            'Data Open-Meteo diolah oleh SAMUDERA: '
+                            'waktu ditampilkan dalam WIB dan satuan disesuaikan. '
+                            'Ini estimasi model, bukan prakiraan resmi BMKG.',
+                          ),
+                          Wrap(
+                            children: [
+                              TextButton(
+                                onPressed: () =>
+                                    _openWeatherSource(context, _openMeteo),
+                                child: const Text('Sumber Open-Meteo'),
+                              ),
+                              TextButton(
+                                onPressed: () => _openWeatherSource(
+                                  context,
+                                  _weatherLicense,
+                                ),
+                                child: const Text('Lisensi CC BY 4.0'),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (b == null || expired || b.source == 'Open-Meteo')
+                          TextButton.icon(
+                            onPressed: () => _openWeatherSource(
+                              context,
+                              Uri.https(
+                                'www.bmkg.go.id',
+                                '/cuaca/maritim/pelabuhan/$code',
+                              ),
+                            ),
+                            icon: const Icon(Icons.open_in_new),
+                            label: const Text('Buka prakiraan resmi BMKG'),
+                          ),
                         if (expired)
                           const Text('Prakiraan kedaluwarsa.')
                         else if (b != null) ...[

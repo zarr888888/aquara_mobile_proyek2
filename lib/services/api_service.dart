@@ -3,6 +3,7 @@ import 'forum_api.dart';
 import 'pasar_api.dart';
 import 'profile_api.dart';
 import 'ai_analysis_api.dart';
+import 'usage_history_api.dart';
 import 'sos_api.dart';
 import 'pre_order_api.dart';
 import 'external_info_api.dart';
@@ -12,7 +13,6 @@ import 'dart:io';
 import 'api_result.dart';
 import 'national_news_api.dart';
 import 'auth_service.dart';
-import 'api_client.dart';
 import 'session_service.dart';
 import '../models/app_notification.dart';
 
@@ -24,19 +24,19 @@ class ApiService extends AuthService
         PasarApi,
         ProfileApi,
         AiAnalysisApi,
+        UsageHistoryApi,
         SosApi,
         PreOrderApi,
         RetailApi,
         ExternalInfoApi,
         AsistenApi {
   ApiService({
-    ApiClient? client,
-    SessionService? session,
-    Future<String?> Function()? googleIdToken,
+    super.client,
+    super.session,
+    super.googleIdToken,
     ExternalInfoRequests? externalInfoRequests,
   }) : externalInfoRequests =
-           externalInfoRequests ?? ExternalInfoRequests.shared,
-       super(client: client, session: session, googleIdToken: googleIdToken);
+           externalInfoRequests ?? ExternalInfoRequests.shared;
   @override
   final ExternalInfoRequests externalInfoRequests;
   final String baseUrl = AuthService.apiBaseUrl;

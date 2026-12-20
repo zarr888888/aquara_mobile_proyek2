@@ -65,7 +65,7 @@ class ConsultationScreen extends StatelessWidget {
                 borderRadius: BorderRadius.circular(20),
                 boxShadow: [
                   BoxShadow(
-                    color: SamuderaColors.blue.withOpacity(0.3),
+                    color: SamuderaColors.blue.withAlpha(77),
                     blurRadius: 10,
                     offset: const Offset(0, 5),
                   ),
@@ -175,7 +175,7 @@ class ConsultationScreen extends StatelessWidget {
           borderRadius: BorderRadius.circular(15),
           boxShadow: [
             BoxShadow(
-              color: Colors.grey.withOpacity(0.1),
+              color: Colors.grey.withAlpha(26),
               blurRadius: 10,
               offset: const Offset(0, 5),
             ),
@@ -186,7 +186,7 @@ class ConsultationScreen extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: asset == null ? color.withOpacity(0.1) : Colors.white,
+                color: asset == null ? color.withAlpha(26) : Colors.white,
                 shape: BoxShape.circle,
               ),
               child: asset == null

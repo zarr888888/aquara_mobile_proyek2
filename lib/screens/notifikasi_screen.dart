@@ -1,3 +1,5 @@
+import '../services/usage_history_api.dart';
+import 'usage_history_screen.dart';
 import '../widgets/samudera_theme.dart';
 import '../widgets/session_boundary.dart';
 import 'dart:async';
@@ -153,11 +155,12 @@ class _NotifikasiScreenState extends State<_NotifikasiScreenContent>
         setState(() => _failure(result.failure!));
       }
     } catch (_) {
-      if (sessionActive)
+      if (sessionActive) {
         setState(
           () =>
               _error = 'Status baca belum terkonfirmasi. Silakan coba kembali.',
         );
+      }
     } finally {
       if (sessionActive) setState(() => _opening = false);
     }
@@ -223,7 +226,9 @@ class _NotifikasiScreenState extends State<_NotifikasiScreenContent>
   }
 
   IconData _getIcon(String type) {
-    if (type == 'moderasi_pasar' || type == 'moderasi_forum') {
+    if (type == 'moderasi_pasar' ||
+        type == 'moderasi_forum' ||
+        type == 'moderasi_konsultasi_ai') {
       return Icons.gavel_outlined;
     }
     if (type == 'pasar') return Icons.storefront_outlined;
@@ -457,8 +462,9 @@ class _NotificationDetailState extends State<_NotificationDetail>
         );
       }
     } catch (_) {
-      if (sessionActive)
+      if (sessionActive) {
         setState(() => _error = 'Konten gagal dimuat. Silakan coba kembali.');
+      }
     } finally {
       if (sessionActive) setState(() => _busy = false);
     }
@@ -491,6 +497,23 @@ class _NotificationDetailState extends State<_NotificationDetail>
           Text(_notificationDate(item)),
           const SizedBox(height: 16),
           SelectableText(item.message),
+          if (item.type == 'moderasi_konsultasi_ai') ...[
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                if (!sessionActive) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => UsageHistoryScreen(
+                      api: widget.api,
+                      kind: UsageHistory.photo,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Buka Riwayat Analisis Foto'),
+            ),
+          ],
           if (isOrder && id != null && id > 0) ...[
             const SizedBox(height: 16),
             FilledButton(

@@ -225,7 +225,7 @@ class _InfoDinasScreenState extends State<_InfoDinasScreenContent>
                             borderRadius: BorderRadius.circular(15),
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.grey.withOpacity(0.1),
+                                color: Colors.grey.withAlpha(26),
                                 blurRadius: 10,
                                 offset: const Offset(0, 5),
                               ),
@@ -343,9 +343,9 @@ class _InfoDinasScreenState extends State<_InfoDinasScreenContent>
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 10),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
+          color: color.withAlpha(26),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withOpacity(0.3)),
+          border: Border.all(color: color.withAlpha(77)),
         ),
         child: Column(
           children: [

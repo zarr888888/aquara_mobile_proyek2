@@ -37,7 +37,7 @@ class TentangAquaraScreen extends StatelessWidget {
                 width: 200,
                 height: 200,
                 decoration: BoxDecoration(
-                  color: indramayuBlue.withOpacity(0.05),
+                  color: indramayuBlue.withAlpha(13),
                   shape: BoxShape.circle,
                 ),
                 child: Image.asset(
@@ -76,7 +76,7 @@ class TentangAquaraScreen extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.surfaceContainerLow,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.grey.withOpacity(0.2)),
+                  border: Border.all(color: Colors.grey.withAlpha(51)),
                 ),
                 child: Column(
                   children: [
