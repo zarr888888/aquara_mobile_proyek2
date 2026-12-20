@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:aquara_mobile/screens/home_screen.dart';
-import 'package:aquara_mobile/screens/login_screen.dart';
+import 'package:aquara_mobile/widgets/home_services.dart';
 import 'package:aquara_mobile/screens/sos_screen.dart';
 import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_service.dart';
@@ -169,6 +169,7 @@ void main() {
   }
 
   Future<void> enter(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('SOS Bahari / Lapor Darurat'));
     await tester.tap(find.text('SOS Bahari / Lapor Darurat'));
     await tester.pumpAndSettle();
   }
@@ -179,17 +180,25 @@ void main() {
     ) async {
       await initialize(tester, guest: guest);
       await mount(tester, HomeScreen(api: api));
+      tester
+          .widget<InkWell>(find.byKey(const ValueKey('service-all')))
+          .onTap!();
+      await tester.pumpAndSettle();
+      expect(find.byType(ServiceCatalogScreen), findsOneWidget);
       for (final label in [
         'Analisa Usaha',
         'Harga Pasar',
         'Katalog Ikan',
-        'Forum',
+        'Forum Komunitas',
         'Konsultasi',
         'Info Dinas',
       ]) {
         expect(find.text(label), findsWidgets);
       }
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       final entry = find.text('SOS Bahari / Lapor Darurat');
+      await tester.ensureVisible(entry);
       final onTap = tester
           .widget<ListTile>(
             find.ancestor(of: entry, matching: find.byType(ListTile)),
@@ -200,20 +209,32 @@ void main() {
       onTap();
       onTap();
       await tester.pumpAndSettle();
-      expect(routes.pushed.length, guest ? 3 : 2); // Home, SOS, optional Login.
-      expect(find.byType(guest ? LoginScreen : SosScreen), findsOneWidget);
+      expect(routes.pushed.length, 3); // Home, Catalog, and dialog or SOS.
+      expect(
+        guest ? find.text('Login diperlukan') : find.byType(SosScreen),
+        findsOneWidget,
+      );
       expect(
         requests.where((r) => r.url.path.contains('lapor-darurat')),
         isEmpty,
       );
       if (guest) {
-        expect(requests, isEmpty);
+        expect(
+          requests.map((r) => r.url.path),
+          unorderedEquals(['/api/visitor/fish-types', '/api/visitor/posts']),
+        );
+        expect(
+          requests.every((r) => r.headers['Authorization'] == null),
+          isTrue,
+        );
+        await tester.tap(find.text('Tidak, Lanjut Akses Pengunjung'));
+        await tester.pumpAndSettle();
         expect(
           tester.state<NavigatorState>(find.byType(Navigator)).canPop(),
           false,
         );
       } else {
-        await tester.tap(find.text('Periksa riwayat saya'));
+        await tester.tap(find.text('Riwayat Saya'));
         await tester.pumpAndSettle();
         expect(
           requests.where((r) => r.url.path.endsWith('lapor-darurat')).length,
@@ -237,9 +258,12 @@ void main() {
         await initialize(tester);
         await mount(tester, HomeScreen(api: api));
         await enter(tester);
-        await tester.enterText(find.byType(TextField), 'Draft akun A');
+        await tester.enterText(
+          find.byKey(const Key('sos-description')),
+          'Draft akun A',
+        );
         FocusManager.instance.primaryFocus?.unfocus();
-        await tester.tap(find.text('Periksa riwayat saya'));
+        await tester.tap(find.text('Riwayat Saya'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Wabah Penyakit'));
         await tester.pumpAndSettle();
@@ -253,14 +277,21 @@ void main() {
           await session.clear();
         }
         await tester.pumpAndSettle();
-        expect(find.byType(LoginScreen), findsOneWidget);
+        expect(
+          find.text(replace ? 'Hallo, B ' : 'Hallo, Pengunjung'),
+          findsOneWidget,
+        );
         expect(find.byType(SosScreen, skipOffstage: false), findsNothing);
         expect(find.text('Draft akun A', skipOffstage: false), findsNothing);
         expect(find.text('Laporan uji', skipOffstage: false), findsNothing);
         final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-        expect(await navigator.maybePop(), false);
+        expect(navigator.canPop(), false);
+        await navigator.maybePop();
         await tester.pumpAndSettle();
-        expect(find.byType(LoginScreen), findsOneWidget);
+        expect(
+          find.text(replace ? 'Hallo, B ' : 'Hallo, Pengunjung'),
+          findsOneWidget,
+        );
         expect(session.hasSession, replace);
         if (replace) expect(session.metadata['user_name'], 'B');
       },
@@ -294,6 +325,18 @@ void main() {
       await tester.pumpAndSettle();
       final submit = find.text('Kirim laporan');
       await tester.scrollUntilVisible(
+        find.byType(CheckboxListTile),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await Scrollable.ensureVisible(
+        tester.element(find.byType(CheckboxListTile)),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
         submit,
         150,
         scrollable: find.byType(Scrollable).first,
@@ -305,11 +348,13 @@ void main() {
       await tester.tap(submit);
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.byType(TextField),
+        find.byKey(const Key('sos-description')),
         -150,
         scrollable: find.byType(Scrollable).first,
       );
-      final field = tester.widget<TextField>(find.byType(TextField));
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('sos-description')),
+      );
       expect(
         field.decoration!.errorText,
         'Deskripsi wajib diisi, maksimal 5000 karakter.',
@@ -402,7 +447,7 @@ void main() {
       await initialize(tester);
       handler = (_) async => envelope({...report(), 'foto': photo});
       await mount(tester, SosScreen(api: api, page: SosPage.detail, id: 1));
-      expect(find.text('Tidak ada foto'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
       expect(find.byType(Image), findsNothing);
       expect(images.requests, isEmpty);
       expect(tester.takeException(), isNull);

@@ -9,12 +9,14 @@ import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_service.dart';
 import 'package:aquara_mobile/services/session_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/home_recovery_fixture.dart';
 import 'services/fake_token_store.dart';
 import 'pasar_test.dart' show product, listResponse;
 
@@ -61,8 +63,34 @@ void main() {
         baseUrl: Uri.parse('https://example.test/api'),
         clock: () => now,
         clientFactory: () => MockClient((r) {
+          final home = homeRecoveryResponse(r);
+          if (home != null) return Future.value(home);
           requests.add(r);
-          return handler(r);
+          return handler(r).then((response) {
+            if (r.method == 'GET' &&
+                r.url.path.contains('/profiles/') &&
+                response.statusCode == 200) {
+              final body = jsonDecode(response.body) as Map;
+              final owner = int.parse(r.url.path.split('/')[3]);
+              final rows = (body['data'] as List)
+                  .where((e) => e['user_id'] == owner)
+                  .toList();
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': rows,
+                  'meta': {
+                    'current_page': 1,
+                    'last_page': 1,
+                    'per_page': 20,
+                    'total': rows.length,
+                  },
+                }),
+                200,
+              );
+            }
+            return response;
+          });
         }),
       ),
     );
@@ -89,6 +117,47 @@ void main() {
     await tester.tap(find.text('SIMPAN PERUBAHAN'));
     await tester.pump();
   }
+
+  testWidgets(
+    'focus form validates 255 and blank retains confirmed server value',
+    (tester) async {
+      await initialize(tester);
+      handler = (r) async {
+        if (r.method == 'POST') {
+          expect(jsonDecode(r.body), {'name': 'A'});
+          return http.Response(
+            '{"success":true,"data":{"id":1,"name":"A","fokus_budidaya":"Lele"}}',
+            200,
+          );
+        }
+        if (r.url.path.endsWith('user')) {
+          return http.Response(
+            '{"id":1,"name":"A","fokus_budidaya":"Lele"}',
+            200,
+          );
+        }
+        return listResponse([]);
+      };
+      await mount(tester, ProfilScreen(api: api));
+      await tester.ensureVisible(find.text('EDIT PROFIL LENGKAP'));
+      await tester.tap(find.text('EDIT PROFIL LENGKAP'));
+      await tester.pumpAndSettle();
+      final field = find.byType(TextFormField).last;
+      expect(tester.widget<TextFormField>(field).validator!('x' * 255), isNull);
+      await tester.enterText(field, 'x' * 256);
+      await submit(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Maksimal 255 karakter.'), findsOneWidget);
+      expect(requests.where((r) => r.method == 'POST'), isEmpty);
+      await tester.enterText(field, '   ');
+      await submit(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(EditProfilScreen), findsNothing);
+      expect(find.text('Lele'), findsOneWidget);
+      expect(requests.where((r) => r.method == 'POST').length, 1);
+      await close(tester);
+    },
+  );
 
   for (final header in [true, false]) {
     for (final editing in [true, false]) {
@@ -219,7 +288,7 @@ void main() {
     pending.complete(XFile('never-read-private-A.png'));
     await tester.pumpAndSettle();
     expect(requests, isEmpty);
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Hallo, B '), findsOneWidget);
     expect(find.byType(EditProfilScreen), findsNothing);
     expect(find.text('Private picker draft A'), findsNothing);
     expect(find.text('SIMPAN PERUBAHAN'), findsNothing);
@@ -292,6 +361,8 @@ void main() {
         final changed = {
           ...product(id: mutation == 'add' ? 11 : 10),
           'nama_ikan': body['nama_ikan'],
+          if (body['latitude'] != null && body['longitude'] != null)
+            'sale_point': {'lat': body['latitude'], 'lng': body['longitude']},
         };
         if (mutation == 'add') {
           items.add(changed);
@@ -308,9 +379,9 @@ void main() {
       await tester.ensureVisible(find.text('Lele 10'));
       await tester.tap(find.text('Lele 10'));
       await tester.pumpAndSettle();
-      expect(find.text('Pasar Ikan Indramayu'), findsOneWidget);
+      expect(find.text('Produk Pasar'), findsOneWidget);
       if (mutation == 'add') {
-        await tester.tap(find.text('Jual Hasil Tambak'));
+        await tester.tap(find.text('Jual Hasil Produk'));
         await tester.pumpAndSettle();
         final fields = find.byType(TextField);
         // Labels are part of the existing form, not a fake mutation route.
@@ -322,10 +393,18 @@ void main() {
               ? '100'
               : label.toLowerCase().contains('stok')
               ? '1'
-              : label.toLowerCase().contains('whatsapp')
+              : label.contains('08123456789')
               ? '08123456789'
               : 'Added';
         }
+        await tester.ensureVisible(find.text('Pilih di peta'));
+        await tester.tap(find.text('Pilih di peta'));
+        await tester.pumpAndSettle();
+        await tester.tapAt(tester.getCenter(find.byType(FlutterMap)));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Gunakan titik ini'));
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('POSTING JUALAN SEKARANG'));
         await tester.tap(find.text('POSTING JUALAN SEKARANG'));
       } else {
@@ -344,7 +423,7 @@ void main() {
         }
       }
       await tester.pumpAndSettle();
-      expect(find.text('Pasar Ikan Indramayu'), findsOneWidget);
+      expect(find.text('Produk Pasar'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Profil Saya'), findsOneWidget);
@@ -355,7 +434,7 @@ void main() {
               ? 'Added'
               : mutation == 'edit'
               ? 'Edited'
-              : 'Belum ada stok ikan.',
+              : 'Belum ada stok panen.',
         ),
         findsOneWidget,
       );
@@ -397,11 +476,11 @@ void main() {
         );
         await tester.pump();
         await tester.pump();
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
         expect(reads, 1);
         pending.complete(http.Response('{}', status));
         await tester.pumpAndSettle();
-        expect(find.text('Belum ada stok ikan.'), findsNothing);
+        expect(find.text('Belum ada stok panen.'), findsNothing);
         final retry = find.widgetWithText(TextButton, 'Coba lagi');
         await tester.ensureVisible(retry);
         if (status == 429) {
@@ -413,7 +492,7 @@ void main() {
         await tester.tap(retry);
         await tester.tap(retry);
         await tester.pumpAndSettle();
-        expect(find.text('Belum ada stok ikan.'), findsOneWidget);
+        expect(find.text('Belum ada stok panen.'), findsOneWidget);
         expect(reads, 2);
         await close(tester);
       },
@@ -481,9 +560,9 @@ void main() {
       await session.clear();
       await tester.pumpAndSettle();
       expect(find.textContaining('Updated'), findsNothing);
-      expect(find.byType(HomeScreen), findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
       expect(session.metadata, isEmpty);
-      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('Hallo, Pengunjung'), findsOneWidget);
       expect(nav.currentState!.canPop(), false);
       await close(tester);
     },
@@ -706,7 +785,7 @@ void main() {
             find.text('EDIT PROFIL LENGKAP').hitTestable(),
             findsOneWidget,
           );
-          await tester.ensureVisible(find.text('Belum ada stok ikan.'));
+          await tester.ensureVisible(find.text('Belum ada stok panen.'));
         } else {
           await tester.ensureVisible(
             find.text('Info penyuluhan & berita perikanan'),

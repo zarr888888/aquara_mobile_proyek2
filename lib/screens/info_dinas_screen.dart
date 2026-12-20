@@ -1,3 +1,4 @@
+import '../widgets/samudera_theme.dart';
 import '../widgets/reference_list_builder.dart';
 import '../services/api_result.dart';
 import '../services/session_service.dart';
@@ -5,6 +6,7 @@ import '../widgets/session_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/api_service.dart';
 import 'info_dinas_detail_screen.dart';
@@ -77,12 +79,17 @@ class _InfoDinasScreenState extends State<_InfoDinasScreenContent>
 
   Future<void> _launchURL(String urlString) async {
     final Uri url = Uri.parse(urlString);
-    if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
-      if (mounted && sessionActive) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text("Gagal membuka link")));
-      }
+    try {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // Report platform launch failures the same way as an unavailable browser.
+    } on MissingPluginException {
+      // No browser launcher is available on this platform.
+    }
+    if (mounted && sessionActive) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gagal membuka tautan di browser.')),
+      );
     }
   }
 
@@ -105,202 +112,222 @@ class _InfoDinasScreenState extends State<_InfoDinasScreenContent>
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(bottom: Radius.circular(20)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "Akses Cepat Website",
-                  style: GoogleFonts.poppins(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                  ),
+      body: LayoutBuilder(
+        builder: (context, constraints) => Column(
+          children: [
+            Container(
+              // Keep room for the news below even with large accessibility text.
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * 0.65,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(20),
                 ),
-                const SizedBox(height: 15),
-                Row(
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: _buildLinkButton(
-                        "Dinas Perikanan",
-                        Icons.language,
-                        const Color(0xFF009FE3),
-                        "https://perikanan.indramayukab.go.id", // Ganti link asli
+                    Text(
+                      "Akses Cepat Website",
+                      style: GoogleFonts.poppins(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
                       ),
                     ),
-                    const SizedBox(width: 15),
-                    Expanded(
+                    const SizedBox(height: 15),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildLinkButton(
+                            "Dinas Perikanan",
+                            Icons.language,
+                            const Color(0xFF009FE3),
+                            "https://diskanla.indramayukab.go.id/",
+                          ),
+                        ),
+                        const SizedBox(width: 15),
+                        Expanded(
+                          child: _buildLinkButton(
+                            "Pemprov Jabar",
+                            Icons.apartment,
+                            SamuderaColors.orange,
+                            "https://jabarprov.go.id",
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 15),
+                    SizedBox(
+                      width: double.infinity,
                       child: _buildLinkButton(
-                        "Pemprov Jabar",
-                        Icons.apartment,
-                        Colors.orange,
-                        "https://jabarprov.go.id", // Ganti link asli
+                        'Kab. Indramayu',
+                        Icons.account_balance_outlined,
+                        const Color(0xFF009FE3),
+                        'https://indramayukab.go.id/',
                       ),
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
 
-          // BAGIAN 2: BERITA TERBARU (DARI DATABASE)
-          Expanded(
-            child: ReferenceListBuilder(
-              future: _posts,
-              retry: () => _loadReference(_apiService.fetchPosts),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                } else if (snapshot.hasError) {
-                  return Center(
-                    child: Text(
-                      "Gagal memuat berita",
-                      style: GoogleFonts.poppins(),
-                    ),
-                  );
-                } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                  return Center(
-                    child: Text(
-                      "Belum ada berita terbaru",
-                      style: GoogleFonts.poppins(),
-                    ),
-                  );
-                }
-
-                return ListView.builder(
-                  padding: const EdgeInsets.all(20),
-                  itemCount: snapshot.data!.length,
-                  itemBuilder: (context, index) {
-                    final post = snapshot.data![index];
-                    String imageUrl = post['image_url'] ?? '';
-
-                    return GestureDetector(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => InfoDinasDetailScreen(
-                              post: post,
-                              api: _apiService,
-                            ),
-                          ),
-                        );
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 20),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(15),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.grey.withOpacity(0.1),
-                              blurRadius: 10,
-                              offset: const Offset(0, 5),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ClipRRect(
-                              borderRadius: const BorderRadius.vertical(
-                                top: Radius.circular(15),
-                              ),
-                              child: imageUrl.isEmpty
-                                  ? const Icon(
-                                      Icons.image_not_supported_outlined,
-                                    )
-                                  : Image.network(
-                                      imageUrl,
-                                      height: 150,
-                                      width: double.infinity,
-                                      fit: BoxFit.cover,
-                                      errorBuilder:
-                                          (context, error, stackTrace) =>
-                                              Container(
-                                                height: 150,
-                                                color: Colors.grey[300],
-                                                child: const Icon(
-                                                  Icons.broken_image,
-                                                ),
-                                              ),
-                                    ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.all(15),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        post['category'],
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 10,
-                                          color: const Color(0xFF009FE3),
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      Text(
-                                        formatDate(post['created_at']),
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 10,
-                                          color: Colors.grey,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    post['title'],
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 10),
-                                  // TOMBOL BACA SELENGKAPNYA (VISUAL SAJA)
-                                  Row(
-                                    children: [
-                                      Text(
-                                        "Baca Selengkapnya",
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 12,
-                                          color: const Color(0xFF009FE3),
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 5),
-                                      const Icon(
-                                        Icons.arrow_forward,
-                                        size: 14,
-                                        color: Color(0xFF009FE3),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+            // BAGIAN 2: BERITA TERBARU (DARI DATABASE)
+            Expanded(
+              child: ReferenceListBuilder(
+                future: _posts,
+                retry: () => _loadReference(_apiService.fetchPosts),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  } else if (snapshot.hasError) {
+                    return Center(
+                      child: Text(
+                        "Gagal memuat berita",
+                        style: GoogleFonts.poppins(),
                       ),
                     );
-                  },
-                );
-              },
+                  } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
+                    return Center(
+                      child: Text(
+                        "Belum ada berita terbaru",
+                        style: GoogleFonts.poppins(),
+                      ),
+                    );
+                  }
+
+                  return ListView.builder(
+                    padding: const EdgeInsets.all(20),
+                    itemCount: snapshot.data!.length,
+                    itemBuilder: (context, index) {
+                      final post = snapshot.data![index];
+                      String imageUrl = post['image_url'] ?? '';
+
+                      return GestureDetector(
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => InfoDinasDetailScreen(
+                                post: post,
+                                api: _apiService,
+                              ),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 20),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(15),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.grey.withAlpha(26),
+                                blurRadius: 10,
+                                offset: const Offset(0, 5),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ClipRRect(
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(15),
+                                ),
+                                child: imageUrl.isEmpty
+                                    ? const Icon(
+                                        Icons.image_not_supported_outlined,
+                                      )
+                                    : Image.network(
+                                        imageUrl,
+                                        height: 150,
+                                        width: double.infinity,
+                                        fit: BoxFit.cover,
+                                        errorBuilder:
+                                            (context, error, stackTrace) =>
+                                                Container(
+                                                  height: 150,
+                                                  color: Colors.grey[300],
+                                                  child: const Icon(
+                                                    Icons.broken_image,
+                                                  ),
+                                                ),
+                                      ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.all(15),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          post['category'],
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 10,
+                                            color: const Color(0xFF009FE3),
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        Text(
+                                          formatDate(post['created_at']),
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 10,
+                                            color: Colors.grey,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      post['title'],
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    // TOMBOL BACA SELENGKAPNYA (VISUAL SAJA)
+                                    Row(
+                                      children: [
+                                        Text(
+                                          "Baca Selengkapnya",
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 12,
+                                            color: const Color(0xFF009FE3),
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        const Icon(
+                                          Icons.arrow_forward,
+                                          size: 14,
+                                          color: Color(0xFF009FE3),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -316,9 +343,9 @@ class _InfoDinasScreenState extends State<_InfoDinasScreenContent>
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 10),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
+          color: color.withAlpha(26),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withOpacity(0.3)),
+          border: Border.all(color: color.withAlpha(77)),
         ),
         child: Column(
           children: [

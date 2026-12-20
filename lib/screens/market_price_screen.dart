@@ -14,7 +14,7 @@ class MarketPriceScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SessionBoundary(
     api: api,
-    private: true,
+    private: false,
     builder: (_) => _MarketPriceScreenContent(api: api),
   );
 }
@@ -126,7 +126,7 @@ class _MarketPriceScreenState extends State<_MarketPriceScreenContent>
                 Text(
                   "Harga rata-rata tingkat petani di Kab. Indramayu",
                   style: GoogleFonts.poppins(
-                    color: Colors.white.withOpacity(0.9),
+                    color: Colors.white.withAlpha(230),
                     fontSize: 12,
                   ),
                 ),
@@ -183,7 +183,7 @@ class _MarketPriceScreenState extends State<_MarketPriceScreenContent>
         borderRadius: BorderRadius.circular(15),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.05),
+            color: Colors.grey.withAlpha(13),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),

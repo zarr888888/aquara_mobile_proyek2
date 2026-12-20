@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpDate;
+import 'dart:io' show HttpDate, HttpClient, SecurityContext;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import 'api_result.dart';
 import 'session_service.dart';
@@ -25,7 +27,7 @@ class ApiClient {
     DateTime Function()? clock,
   }) : _baseUrl = _validateBase(baseUrl),
        _session = session ?? SessionService.instance,
-       _clientFactory = clientFactory ?? http.Client.new,
+       _clientFactory = clientFactory ?? (() => _transport(baseUrl)),
        _clock = clock ?? DateTime.now {
     if (timeout <= Duration.zero || maxResponseBytes <= 0) {
       throw ArgumentError('Batas request harus lebih besar dari nol.');
@@ -36,6 +38,19 @@ class ApiClient {
   final SessionService _session;
   final http.Client Function() _clientFactory;
   final DateTime Function() _clock;
+
+  static http.Client _transport(Uri base) {
+    const cert = String.fromEnvironment('SAMUDERA_GOMBYANG_DEBUG_CERT');
+    if (kDebugMode &&
+        cert.isNotEmpty &&
+        base.toString() == 'https://127.0.0.1:19458/api') {
+      final context = SecurityContext(withTrustedRoots: false)
+        ..setTrustedCertificatesBytes(base64Decode(cert));
+      return IOClient(HttpClient(context: context));
+    }
+    return http.Client();
+  }
+
   final Duration timeout;
   final int maxResponseBytes;
 
@@ -52,11 +67,25 @@ class ApiClient {
     'info/kkp',
     'info/cuaca',
     'info/tpi',
+    'info/national-news',
   };
   static const _privateOtpPaths = {'ubah-kontak', 'hapus-akun'};
 
+  static bool _visitorPath(String method, String path) =>
+      method == 'POST' && path == 'visitor/asisten/chat' ||
+      method == 'GET' &&
+          RegExp(
+            r'^visitor/(fish-types|stocks|search|posts(?:/[1-9][0-9]*)?|pasars(?:/[1-9][0-9]*)?|forum(?:/[1-9][0-9]*(?:/comments)?|/comment/[1-9][0-9]*/replies)?)$',
+          ).hasMatch(path);
+
   static Uri _validateBase(Uri uri) {
-    if (uri.scheme != 'https' ||
+    const demoBase = 'http://127.0.0.1:18746/api';
+    const demoEnabled =
+        kDebugMode &&
+        bool.fromEnvironment('SAMUDERA_SOS_DEMO') &&
+        String.fromEnvironment('SAMUDERA_API_URL') == demoBase;
+    if ((uri.scheme != 'https' &&
+            !(demoEnabled && uri.toString() == demoBase)) ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
         uri.hasQuery ||
@@ -152,6 +181,9 @@ class ApiClient {
     SessionSnapshot? expectedSession,
     Duration? requestTimeout,
   }) async {
+    // Public auth/info requests never receive a bearer, even if access was left
+    // at its safe default by the caller.
+    final isPublic = _publicPaths.contains(path) || _visitorPath(method, path);
     http.BaseRequest request;
     try {
       if (requestTimeout != null && requestTimeout <= Duration.zero) {
@@ -160,7 +192,7 @@ class ApiClient {
       if (!{'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'}.contains(method)) {
         throw const FormatException();
       }
-      if (access == ApiAccess.public && !_publicPaths.contains(path)) {
+      if (access == ApiAccess.public && !isPublic) {
         throw const FormatException();
       }
       request = build(_uri(path, query));
@@ -171,11 +203,8 @@ class ApiClient {
       );
     }
 
-    // Public auth/info requests never receive a bearer, even if access was left
-    // at its safe default by the caller.
-    final isPrivate = !_publicPaths.contains(path);
     SessionSnapshot? snapshot;
-    if (isPrivate) {
+    if (!isPublic) {
       try {
         snapshot = await _session.snapshot().timeout(timeout);
       } catch (_) {
@@ -301,7 +330,19 @@ class ApiClient {
       }
       return ApiResult.success(data: payload, statusCode: status);
     }
-    return _httpFailure(response, payload);
+    // Only expose allowlisted weather states, never raw upstream errors.
+    if (path == 'info/cuaca' &&
+        status == 503 &&
+        payload is Map &&
+        payload['data'] is Map) {
+      final message = switch (payload['data']['status']) {
+        'expired' => 'Prakiraan kedaluwarsa.',
+        'empty' => 'Belum ada prakiraan.',
+        _ => 'Layanan cuaca tidak tersedia.',
+      };
+      return _failure(ApiErrorKind.server, message, status: status);
+    }
+    return _httpFailure(response, payload, path: path);
   }
 
   Future<http.Response> _exchange(
@@ -353,7 +394,11 @@ class ApiClient {
     }
   }
 
-  ApiResult<Object?> _httpFailure(http.Response response, Object? payload) {
+  ApiResult<Object?> _httpFailure(
+    http.Response response,
+    Object? payload, {
+    String? path,
+  }) {
     final status = response.statusCode;
     final kind = switch (status) {
       401 => ApiErrorKind.unauthorized,
@@ -379,13 +424,39 @@ class ApiClient {
     // Do not expose framework internals, stack traces, or echoed secrets. UI gets
     // stable localized messages and generic field errors, not raw server text.
     final fields = <String, List<String>>{};
+    if ((status == 422 || status == 503) &&
+        payload is Map &&
+        payload['errors'] is Map &&
+        (payload['errors'] as Map).containsKey('captcha_token')) {
+      fields['captcha_token'] = [
+        status == 503
+            ? 'Layanan verifikasi keamanan tidak tersedia. Silakan coba lagi.'
+            : 'Verifikasi keamanan belum valid, kedaluwarsa, atau sudah digunakan. Silakan verifikasi ulang.',
+      ];
+    }
     if (status == 422 && payload is Map && payload['errors'] is Map) {
       for (final key in (payload['errors'] as Map).keys) {
         if (key is String &&
             RegExp(r'^[a-zA-Z_][a-zA-Z0-9_.]{0,63}$').hasMatch(key)) {
-          fields[key] = [
-            'Nilai tidak valid. Periksa format atau ketentuan kolom ini.',
-          ];
+          final codes = payload['error_codes'];
+          final code = codes is Map ? codes[key] : null;
+          final message = switch ((path, key, code)) {
+            ('register', 'phone', 'phone_registered') =>
+              'Nomor WhatsApp sudah terdaftar. Masuk dengan kata sandi akun tersebut untuk melanjutkan.',
+            ('register', 'email', 'email_registered') =>
+              'Email sudah terdaftar. Masuk dengan kata sandi akun tersebut untuk melanjutkan.',
+            ('register', 'phone', 'phone_required') =>
+              'Isi nomor WhatsApp untuk menerima OTP.',
+            ('register', 'email', 'email_required') =>
+              'Isi email untuk menerima OTP.',
+            ('register', 'phone', _) || ('send-otp-wa', 'phone', _) =>
+              'Masukkan nomor WhatsApp yang valid.',
+            ('register', 'email', _) => 'Masukkan alamat email yang valid.',
+            ('register/send-otp', 'method', 'otp_contact_missing') =>
+              'Tidak ada kontak yang dapat dipakai untuk kanal OTP ini.',
+            _ => 'Nilai tidak valid. Periksa format atau ketentuan kolom ini.',
+          };
+          fields.putIfAbsent(key, () => [message]);
         }
       }
     }

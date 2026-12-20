@@ -20,8 +20,12 @@ mixin PasarOperationState<T extends StatefulWidget>
   Timer? _timer;
   StreamSubscription<int>? _subscription;
   bool _foreground = true;
+  bool get pasarAllowsVisitor => false;
+  bool _matches(SessionSnapshot owner) => pasarAllowsVisitor
+      ? stateSession.matches(owner)
+      : stateSession.owns(owner);
   bool get pasarActive =>
-      sessionActive && pasarOwner != null && stateSession.owns(pasarOwner!);
+      sessionActive && pasarOwner != null && _matches(pasarOwner!);
   int get pasarRemaining {
     final milliseconds = _deadline?.difference(pasarNow()).inMilliseconds ?? 0;
     return milliseconds > 0 ? (milliseconds / 1000).ceil() : 0;
@@ -41,7 +45,7 @@ mixin PasarOperationState<T extends StatefulWidget>
       }
     });
     final owner = await stateSession.snapshot();
-    if (!sessionActive || !stateSession.owns(owner)) return;
+    if (!sessionActive || !_matches(owner)) return;
     setState(() => pasarOwner = owner);
   }
 

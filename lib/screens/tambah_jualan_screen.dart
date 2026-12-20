@@ -1,11 +1,14 @@
+import '../widgets/samudera_theme.dart';
 import '../widgets/session_boundary.dart';
 import '../widgets/pasar_operation_state.dart';
 import '../widgets/pasar_optional_fields.dart';
+import '../widgets/pasar_location.dart';
 import '../models/pasar_item.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
 import '../services/api_service.dart';
 
 class TambahJualanScreen extends StatelessWidget {
@@ -52,7 +55,6 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
     for (final controller in [
       _namaIkanController,
       _hargaController,
-      _lokasiController,
       _waController,
       _deskripsiController,
       _stokController,
@@ -60,13 +62,14 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
       controller.clear();
     }
     _image = null;
+    _point = null;
     _category = null;
     _saleType = null;
   }
 
   final TextEditingController _namaIkanController = TextEditingController();
   final TextEditingController _hargaController = TextEditingController();
-  final TextEditingController _lokasiController = TextEditingController();
+  LatLng? _point;
   final TextEditingController _waController = TextEditingController();
   final TextEditingController _deskripsiController = TextEditingController();
 
@@ -79,7 +82,6 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
     for (final controller in [
       _namaIkanController,
       _hargaController,
-      _lokasiController,
       _waController,
       _deskripsiController,
       _stokController,
@@ -120,7 +122,7 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
       harga: _hargaController.text,
       deskripsi: _deskripsiController.text,
       nomorWa: _waController.text,
-      lokasi: _lokasiController.text,
+      point: _point,
       foto: _image,
     );
 
@@ -133,7 +135,7 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
             "Berhasil memposting jualan!",
             style: TextStyle(color: Colors.white),
           ),
-          backgroundColor: Colors.green,
+          backgroundColor: SamuderaColors.green,
         ),
       );
       Navigator.pop(context, true);
@@ -148,13 +150,13 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text(
-          "Jual Hasil Tambak",
+          pasarSellTitle,
           style: GoogleFonts.poppins(
             fontWeight: FontWeight.bold,
             color: Colors.white,
           ),
         ),
-        backgroundColor: const Color(0xFF8CC63F),
+        backgroundColor: const Color(0xFF009FE3),
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
       ),
@@ -216,10 +218,10 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
                     ),
                     const SizedBox(height: 24),
 
-                    _buildInputLabel("Nama Ikan / Barang"),
+                    _buildInputLabel(pasarNameLabel),
                     _buildTextField(
                       _namaIkanController,
-                      "Contoh: Benih Gurame Ukuran Korek",
+                      "Contoh: Kerupuk ikan",
                       Icons.pets,
                     ),
 
@@ -239,11 +241,17 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
                       onCategory: (v) => setState(() => _category = v),
                       onSaleType: (v) => setState(() => _saleType = v),
                     ),
-                    _buildInputLabel("Lokasi Tambak"),
-                    _buildTextField(
-                      _lokasiController,
-                      "Contoh: Desa Karangsong",
-                      Icons.location_on,
+                    const SizedBox(height: 15),
+                    PasarLocationField(
+                      point: _point,
+                      enabled: !pasarBlocked,
+                      error: [
+                        for (final key in ['lokasi', 'latitude', 'longitude'])
+                          ...?pasarErrors[key],
+                      ].firstOrNull,
+                      onChanged: (point) {
+                        if (pasarActive) setState(() => _point = point);
+                      },
                     ),
 
                     _buildInputLabel("Nomor WhatsApp (Penjual)"),
@@ -328,8 +336,6 @@ class _TambahJualanScreenState extends State<_TambahJualanScreenContent>
                     ? 'nama_ikan'
                     : controller == _hargaController
                     ? 'harga'
-                    : controller == _lokasiController
-                    ? 'lokasi'
                     : controller == _waController
                     ? 'nomor_wa'
                     : 'deskripsi']

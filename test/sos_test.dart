@@ -3,19 +3,23 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:aquara_mobile/models/sos_report.dart';
 import 'package:aquara_mobile/screens/sos_screen.dart';
-import 'package:aquara_mobile/screens/login_screen.dart';
 import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_result.dart';
 import 'package:aquara_mobile/services/api_service.dart';
 import 'package:aquara_mobile/services/session_service.dart';
+import 'package:aquara_mobile/services/sos_address.dart';
 import 'package:aquara_mobile/services/sos_api.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geocoding/geocoding.dart' show Placemark;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:aquara_mobile/widgets/tpi_map.dart' show LocationNotice;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/home_recovery_fixture.dart';
 import 'services/fake_token_store.dart';
 
 Map<String, Object?> report({int id = 1}) => {
@@ -61,6 +65,8 @@ void main() {
         session: session,
         clock: () => now,
         clientFactory: () => MockClient((r) {
+          final home = homeRecoveryResponse(r);
+          if (home != null) return Future.value(home);
           requests.add(r);
           return handler(r);
         }),
@@ -69,6 +75,33 @@ void main() {
   }
 
   setUp(initialize);
+
+  test('foto HTTP absolut khusus lokasi media gladi SOS', () {
+    String? parse(String url) =>
+        SosReport.parse({...report(), 'foto': url}).photo;
+    const root = 'http://127.0.0.1:18746/demo-media/';
+    const enabled =
+        bool.fromEnvironment('SAMUDERA_SOS_DEMO') &&
+        String.fromEnvironment('SAMUDERA_API_URL') ==
+            'http://127.0.0.1:18746/api';
+    const valid = '${root}reports/photo-01.jpg';
+    expect(parse(valid), enabled ? valid : isNull);
+    for (final invalid in [
+      '$root../x',
+      '$root%2e%2e/x',
+      '${root}a%2fb',
+      '${root}a?x=y',
+      '${root}a#f',
+      '${root}a\\b',
+      root,
+      'http://127.0.0.1:18746/api/x',
+      'http://localhost:18746/demo-media/a',
+      'http://127.0.0.1:18747/demo-media/a',
+      'http://u@127.0.0.1:18746/demo-media/a',
+    ]) {
+      expect(parse(invalid), isNull);
+    }
+  });
 
   void sosWidget(String name, Future<void> Function(WidgetTester) body) {
     testWidgets(name, (tester) async {
@@ -87,6 +120,8 @@ void main() {
     WidgetTester tester, {
     SosPage page = SosPage.form,
     Future<XFile?> Function(ImageSource)? picker,
+    Future<LatLng> Function()? locate,
+    Future<List<Placemark>> Function(LatLng)? lookupPlacemarks,
     bool dark = false,
     bool small = false,
   }) async {
@@ -107,6 +142,10 @@ void main() {
           page: page,
           id: 1,
           pickPhoto: picker,
+          locate:
+              locate ??
+              (() async => throw const LocationNotice('GPS uji tidak aktif.')),
+          lookupPlacemarks: lookupPlacemarks ?? (_) async => [],
           clock: () => now,
         ),
       ),
@@ -116,14 +155,31 @@ void main() {
 
   Future<void> tap(WidgetTester tester, String text) async {
     final finder = find.text(text);
-    await tester.ensureVisible(finder);
+    if (!finder.tryEvaluate()) {
+      await tester.scrollUntilVisible(
+        finder,
+        -250,
+        scrollable: find.byType(Scrollable).first,
+      );
+    }
+    await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
+    await tester.pump();
     await tester.tap(finder);
     await tester.pump();
   }
 
   Future<void> draft(WidgetTester tester) async {
-    await tester.enterText(find.byType(TextField), 'Laporan uji');
+    await tester.enterText(find.byKey(const Key('sos-title')), 'Judul uji');
+    await tester.enterText(
+      find.byKey(const Key('sos-description')),
+      'Laporan uji',
+    );
     FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final declaration = find.byType(CheckboxListTile);
+    await tester.ensureVisible(declaration);
+    await tester.pumpAndSettle();
+    await tester.tap(declaration);
     await tester.pumpAndSettle();
   }
 
@@ -131,6 +187,289 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   }
+
+  sosWidget('form declaration and opt-in GPS never submit automatically', (
+    tester,
+  ) async {
+    var gpsCalls = 0;
+    await show(
+      tester,
+      locate: () async {
+        if (++gpsCalls == 1) throw const LocationNotice('Izin lokasi ditolak.');
+        return const LatLng(-6.3, 108.3);
+      },
+    );
+    final gps = find.byType(SwitchListTile);
+    final submit = find.widgetWithText(FilledButton, 'Kirim laporan');
+    expect(tester.widget<SwitchListTile>(gps).value, isFalse);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(gpsCalls, 0);
+    await tap(tester, 'Petunjuk Pengisian');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('apa yang terjadi'), findsOneWidget);
+    await tap(tester, 'Petunjuk Pengisian');
+    await tester.pumpAndSettle();
+    await tap(tester, 'Gunakan GPS');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Izin lokasi ditolak.'), findsOneWidget);
+    await tap(tester, 'Gunakan GPS');
+    await tester.pumpAndSettle();
+    expect(find.text('Koordinat GPS: -6.300000, 108.300000'), findsOneWidget);
+    await tap(tester, 'Gunakan GPS');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Koordinat GPS:'), findsNothing);
+    await tester.enterText(find.byKey(const Key('sos-location')), 'Tambak uji');
+    await draft(tester);
+    expect(requests, isEmpty);
+    final send = tester.widget<FilledButton>(submit).onPressed!;
+    await tap(tester, 'Kirim laporan');
+    send();
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(1));
+    expect(jsonDecode(requests.single.body), {
+      'jenis_sos': 'Wabah Penyakit',
+      'deskripsi': 'Laporan uji',
+      'judul': 'Judul uji',
+      'lokasi_manual': 'Tambak uji',
+    });
+    expect(find.text('Lihat detail status'), findsOneWidget);
+    await close(tester);
+  });
+
+  const gpsPosition = LatLng(-6.3, 108.3);
+  const gpsAddress = Placemark(
+    thoroughfare: ' Jalan Pesisir ',
+    subLocality: 'Desa Uji',
+    locality: 'Kecamatan Uji',
+    subAdministrativeArea: 'Kabupaten Uji',
+  );
+  const formatted = 'Jalan Pesisir, Desa Uji, Kecamatan Uji, Kabupaten Uji';
+  final location = find.byKey(const Key('sos-location'));
+  final coordinates = find.text('Koordinat GPS: -6.300000, 108.300000');
+  final searching = find.text('Mencari alamat…');
+  final estimate = find.text(
+    'Alamat dari GPS hanya perkiraan. Periksa dan koreksi bila perlu.',
+  );
+  final unavailable = find.text(
+    'Alamat tidak ditemukan. Anda bisa mengisi lokasi secara manual.',
+  );
+
+  String locationText(WidgetTester tester) =>
+      tester.widget<TextField>(location).controller!.text;
+
+  test(
+    'SOS address uses available parts from one result, within 500 runes',
+    () {
+      expect(sosAddressFromPlacemarks([const Placemark()]), isNull);
+      expect(
+        sosAddressFromPlacemarks([
+          const Placemark(thoroughfare: '   '),
+          const Placemark(
+            locality: ' Indramayu ',
+            subAdministrativeArea: 'INDRAMAYU',
+          ),
+          const Placemark(thoroughfare: 'Bukan lokasi yang sama'),
+        ]),
+        'Indramayu',
+      );
+      final longStreet = List.filled(501, '𐐷').join();
+      final address = sosAddressFromPlacemarks([
+        Placemark(thoroughfare: longStreet),
+      ]);
+      expect(address!.runes, hasLength(500));
+      expect(address, List.filled(500, '𐐷').join());
+    },
+  );
+
+  sosWidget('GPS looks up once and submits the corrected address', (
+    tester,
+  ) async {
+    final lookup = Completer<List<Placemark>>();
+    final calls = <LatLng>[];
+    await show(
+      tester,
+      locate: () async => gpsPosition,
+      lookupPlacemarks: (position) {
+        calls.add(position);
+        return lookup.future;
+      },
+    );
+    expect(calls, isEmpty);
+    await tap(tester, 'Gunakan GPS');
+    expect(calls, [gpsPosition]);
+    expect(coordinates, findsOneWidget);
+    expect(searching, findsOneWidget);
+    expect(locationText(tester), isEmpty);
+    lookup.complete([gpsAddress]);
+    await tester.pumpAndSettle();
+    expect(searching, findsNothing);
+    expect(estimate, findsOneWidget);
+    expect(locationText(tester), formatted);
+    await tester.enterText(location, 'Dermaga sisi timur');
+    await draft(tester);
+    expect(calls, [gpsPosition]);
+    expect(requests, isEmpty);
+    await tap(tester, 'Kirim laporan');
+    await tester.pumpAndSettle();
+    expect(requests.single.method, 'POST');
+    expect(jsonDecode(requests.single.body), {
+      'jenis_sos': 'Wabah Penyakit',
+      'deskripsi': 'Laporan uji',
+      'judul': 'Judul uji',
+      'lokasi_manual': 'Dermaga sisi timur',
+      'latitude': '-6.300000',
+      'longitude': '108.300000',
+    });
+  });
+
+  for (final throws in [false, true]) {
+    sosWidget(
+      'GPS coordinates survive ${throws ? 'geocoder error' : 'no address'}',
+      (tester) async {
+        await show(
+          tester,
+          locate: () async => gpsPosition,
+          lookupPlacemarks: (_) async {
+            if (throws) throw StateError('Private platform exception');
+            return [];
+          },
+        );
+        await tap(tester, 'Gunakan GPS');
+        await tester.pumpAndSettle();
+        expect(coordinates, findsOneWidget);
+        expect(unavailable, findsOneWidget);
+        expect(searching, findsNothing);
+        expect(locationText(tester), isEmpty);
+        expect(requests, isEmpty);
+      },
+    );
+  }
+
+  for (final clears in [false, true]) {
+    sosWidget(
+      'GPS does not overwrite input ${clears ? 'typed and cleared' : 'typed'} during lookup',
+      (tester) async {
+        final lookup = Completer<List<Placemark>>();
+        await show(
+          tester,
+          locate: () async => gpsPosition,
+          lookupPlacemarks: (_) => lookup.future,
+        );
+        await tap(tester, 'Gunakan GPS');
+        expect(searching, findsOneWidget);
+        await tester.enterText(location, 'Lokasi dari pengguna');
+        if (clears) await tester.enterText(location, '');
+        lookup.complete([gpsAddress]);
+        await tester.pumpAndSettle();
+        expect(locationText(tester), clears ? '' : 'Lokasi dari pengguna');
+        expect(estimate, findsNothing);
+        expect(searching, findsNothing);
+        expect(requests, isEmpty);
+      },
+    );
+  }
+
+  sosWidget('GPS off ignores pending result, even after GPS is reenabled', (
+    tester,
+  ) async {
+    final first = Completer<List<Placemark>>();
+    final second = Completer<List<Placemark>>();
+    var calls = 0;
+    await show(
+      tester,
+      locate: () async => gpsPosition,
+      lookupPlacemarks: (_) => (++calls == 1 ? first : second).future,
+    );
+    await tap(tester, 'Gunakan GPS');
+    expect(searching, findsOneWidget);
+    await tap(tester, 'Gunakan GPS');
+    expect(coordinates, findsNothing);
+    expect(searching, findsNothing);
+    await tap(tester, 'Gunakan GPS');
+    first.complete([gpsAddress]);
+    await tester.pump();
+    expect(locationText(tester), isEmpty);
+    expect(searching, findsOneWidget);
+    second.complete([]);
+    await tester.pumpAndSettle();
+    expect(unavailable, findsOneWidget);
+  });
+
+  sosWidget(
+    'GPS off clears automatic text but keeps corrections and typed text',
+    (tester) async {
+      await show(
+        tester,
+        locate: () async => gpsPosition,
+        lookupPlacemarks: (_) async => [gpsAddress],
+      );
+      await tap(tester, 'Gunakan GPS');
+      expect(locationText(tester), formatted);
+      await tap(tester, 'Gunakan GPS');
+      expect(locationText(tester), isEmpty);
+      expect(estimate, findsNothing);
+      await tap(tester, 'Gunakan GPS');
+      expect(locationText(tester), formatted);
+      await tester.enterText(location, 'Alamat dikoreksi');
+      await tap(tester, 'Gunakan GPS');
+      expect(coordinates, findsNothing);
+      expect(locationText(tester), 'Alamat dikoreksi');
+      await tap(tester, 'Gunakan GPS');
+      expect(locationText(tester), 'Alamat dikoreksi');
+    },
+  );
+
+  sosWidget(
+    'SOS submits during lookup using tap-time fields and ignores result after reset',
+    (tester) async {
+      final lookup = Completer<List<Placemark>>();
+      final response = Completer<http.Response>();
+      handler = (_) => response.future;
+      await show(
+        tester,
+        locate: () async => gpsPosition,
+        lookupPlacemarks: (_) => lookup.future,
+      );
+      await tap(tester, 'Gunakan GPS');
+      await draft(tester);
+      expect(searching, findsOneWidget);
+      expect(requests, isEmpty);
+      await tap(tester, 'Kirim laporan');
+      expect(jsonDecode(requests.single.body), {
+        'jenis_sos': 'Wabah Penyakit',
+        'deskripsi': 'Laporan uji',
+        'judul': 'Judul uji',
+        'latitude': '-6.300000',
+        'longitude': '108.300000',
+      });
+      final controller = tester.widget<TextField>(location).controller!;
+      response.complete(envelope(report(), 201));
+      await tester.pumpAndSettle();
+      expect(find.text('Lihat detail status'), findsOneWidget);
+      lookup.complete([gpsAddress]);
+      await tester.pumpAndSettle();
+      expect(controller.text, isEmpty);
+      expect(requests, hasLength(1));
+    },
+  );
+
+  sosWidget('leaving SOS while lookup is pending discards the result', (
+    tester,
+  ) async {
+    final lookup = Completer<List<Placemark>>();
+    await show(
+      tester,
+      locate: () async => gpsPosition,
+      lookupPlacemarks: (_) => lookup.future,
+    );
+    await tap(tester, 'Gunakan GPS');
+    expect(searching, findsOneWidget);
+    await close(tester);
+    lookup.complete([gpsAddress]);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(requests, isEmpty);
+  });
 
   test(
     'GET list/detail method path headers empty body/query and id rejection',
@@ -358,10 +697,10 @@ void main() {
       await tap(tester, 'Lihat detail status');
       await tester.pumpAndSettle();
       expect(find.text('Detail SOS'), findsOneWidget);
-      expect(find.text('Status: Pending'), findsOneWidget);
+      expect(find.text('Status: Menunggu'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tap(tester, 'Periksa riwayat saya');
+      await tap(tester, 'Riwayat Saya');
       await tester.pumpAndSettle();
       expect(
         find.text('Layanan sedang tidak tersedia. Silakan coba kembali nanti.'),
@@ -396,8 +735,166 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, 'Wabah Penyakit');
     await tester.pumpAndSettle();
-    expect(find.text('Tanggal tidak tersedia'), findsOneWidget);
-    expect(find.text('Tidak ada foto'), findsOneWidget);
+    expect(find.text('Waktu laporan: Waktu tidak tersedia'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+    await close(tester);
+  });
+
+  sosWidget('detail reload shows recorded stages and permits one review', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 660);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const submitted = '2026-11-29T05:00:00Z';
+    const processed = '2026-11-29T05:10:00Z';
+    const completed = '2026-11-29T05:30:00Z';
+    final events = <Map<String, Object?>>[];
+    final response = Completer<http.Response>();
+    const saved = {
+      'rating': 4,
+      'komentar': 'Ulasan uji.',
+      'created_at': completed,
+    };
+    const png =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG2sAAAAASUVORK5CYII=';
+    var status = 'Pending';
+    var reviewed = false;
+    handler = (r) async {
+      expect(r.headers['authorization'], 'Bearer A');
+      if (r.url.path.endsWith('/bukti')) {
+        expect(r.url.path, '/api/lapor-darurat/1/riwayat-status/11/bukti');
+        return envelope({'mime': 'image/png', 'base64': png});
+      }
+      if (r.method == 'POST') {
+        expect(r.url.path, '/api/lapor-darurat/1/ulasan');
+        expect(jsonDecode(r.body), {'rating': 4, 'komentar': 'Ulasan uji.'});
+        return response.future;
+      }
+      return envelope({
+        ...report(),
+        'created_at': submitted,
+        'status_laporan': status,
+        'riwayat_status': events,
+        'ulasan': reviewed ? saved : null,
+      });
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(1.4)),
+          child: child!,
+        ),
+        home: SosScreen(api: api, page: SosPage.detail, id: 1),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Status: Menunggu'), findsOneWidget);
+    expect(find.text('Diproses'), findsNothing);
+    expect(find.text('Selesai'), findsNothing);
+    expect(find.text('Kirim ulasan'), findsNothing);
+
+    status = 'Diproses';
+    events.add({
+      'id': 10,
+      'status_laporan': status,
+      'changed_at': processed,
+      'catatan': 'Catatan proses.',
+      'has_evidence': false,
+    });
+    await tap(tester, 'Muat ulang');
+    await tester.pumpAndSettle();
+    Future<void> scrollTo(Finder target, double delta) async {
+      if (!target.tryEvaluate()) {
+        await tester.scrollUntilVisible(
+          target,
+          delta,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+      await Scrollable.ensureVisible(tester.element(target), alignment: 0.45);
+      await tester.pumpAndSettle();
+    }
+
+    await scrollTo(find.text('Diproses · Status terkini'), 255);
+    expect(find.text('Catatan proses.'), findsOneWidget);
+    expect(find.text('Selesai'), findsNothing);
+    await scrollTo(find.text('Muat ulang'), -255);
+    status = 'Selesai';
+    events.add({
+      'id': 11,
+      'status_laporan': status,
+      'changed_at': completed,
+      'catatan': 'Catatan selesai.',
+      'has_evidence': true,
+    });
+    await tap(tester, 'Muat ulang');
+    await tester.pumpAndSettle();
+    await scrollTo(find.text('Lihat foto tindak lanjut'), 250);
+    expect(find.text('Selesai · Status terkini'), findsOneWidget);
+    expect(find.text('Catatan selesai.'), findsOneWidget);
+    await tap(tester, 'Lihat foto tindak lanjut');
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
+    final fourStars = find.byWidgetPredicate(
+      (widget) => widget is IconButton && widget.tooltip == '4 bintang',
+    );
+    await scrollTo(fourStars, 250);
+    await tester.tap(fourStars);
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(fourStars).isSelected, isTrue);
+    await tester.enterText(find.byType(TextField), 'Ulasan uji.');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await scrollTo(find.text('Kirim ulasan'), 230);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Kirim ulasan'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    final submit = tester
+        .widget<FilledButton>(find.widgetWithText(FilledButton, 'Kirim ulasan'))
+        .onPressed!;
+    await tap(tester, 'Kirim ulasan');
+    submit(); // A second callback already queued before the button rebuilt.
+    await tester.pump();
+    expect(requests.where((r) => r.method == 'POST'), hasLength(1));
+    reviewed = true;
+    response.complete(envelope(saved, 201));
+    await tester.pumpAndSettle();
+    await scrollTo(find.text('4 dari 5 bintang'), 230);
+    expect(find.text('Ulasan uji.'), findsOneWidget);
+    expect(find.text('Kirim ulasan'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  sosWidget('legacy completed detail does not infer status from updated_at', (
+    tester,
+  ) async {
+    handler = (_) async => envelope({
+      ...report(),
+      'status_laporan': 'Selesai',
+      'created_at': '2026-11-28T02:00:00Z',
+      'updated_at': '2026-11-29T05:00:00Z',
+      'riwayat_status': [],
+      'ulasan': null,
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SosScreen(api: api, page: SosPage.detail, id: 1),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Selesai · Status terkini'));
+    expect(find.text('Waktu perubahan tidak tercatat.'), findsOneWidget);
+    expect(find.text('Diproses'), findsNothing);
     await close(tester);
   });
   for (final status in [422, 503]) {
@@ -411,7 +908,10 @@ void main() {
       await tap(tester, 'Kirim laporan');
       await tester.pumpAndSettle();
       expect(
-        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        tester
+            .widget<TextField>(find.byKey(const Key('sos-description')))
+            .controller!
+            .text,
         'Laporan uji',
       );
       expect(find.textContaining('private'), findsNothing);
@@ -432,7 +932,7 @@ void main() {
       expect(session.hasSession, status != 401);
       expect(requests.length, 1);
       if (status == 401) {
-        expect(find.byType(LoginScreen), findsOneWidget);
+        expect(find.text('Hallo, Pengunjung'), findsOneWidget);
         expect(
           tester.state<NavigatorState>(find.byType(Navigator)).canPop(),
           false,
@@ -454,7 +954,7 @@ void main() {
     await draft(tester);
     await session.clear();
     await tester.pumpAndSettle();
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Hallo, Pengunjung'), findsOneWidget);
     expect(find.text('Laporan uji'), findsNothing);
     expect(
       tester.state<NavigatorState>(find.byType(Navigator)).canPop(),
@@ -541,7 +1041,7 @@ void main() {
           tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
           isNull,
         );
-        await tap(tester, 'Periksa riwayat saya');
+        await tap(tester, 'Riwayat Saya');
         await tester.pumpAndSettle();
         expect(find.text('Belum ada laporan.'), findsOneWidget);
         await tester.pageBack();
@@ -566,7 +1066,7 @@ void main() {
     ) async {
       await session.clear();
       await show(tester, page: page);
-      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('Login diperlukan'), findsOneWidget);
       expect(requests, isEmpty);
       await close(tester);
     });
@@ -608,14 +1108,16 @@ void main() {
     );
     await draft(tester);
     await tap(tester, 'Pilih foto');
-    await tap(tester, 'Pilih foto');
+    await tester.pumpAndSettle();
+    await tap(tester, 'Galeri');
+    await tester.pump(const Duration(milliseconds: 400));
     expect(picks, 1);
     await session.saveIfCurrent('B', user: {'id': 2, 'name': 'B'});
     await tester.pumpAndSettle();
     picker.complete(XFile.fromData(Uint8List.fromList([255, 216, 255])));
     await tester.pumpAndSettle();
     expect(find.byType(SosScreen), findsNothing);
-    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Hallo, B '), findsOneWidget);
     expect(session.metadata['user_name'], 'B');
     expect(requests, isEmpty);
     expect(tester.takeException(), isNull);
@@ -652,7 +1154,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(session.metadata['user_name'], 'B');
           expect(session.hasSession, true);
-          expect(find.byType(LoginScreen), findsOneWidget);
+          expect(find.text('Hallo, B '), findsOneWidget);
           expect(find.text('Laporan uji'), findsNothing);
           expect(
             tester.state<NavigatorState>(find.byType(Navigator)).canPop(),

@@ -1,7 +1,9 @@
+import '../widgets/samudera_theme.dart';
 import '../widgets/session_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../services/api_service.dart';
+import '../services/mobile_password.dart';
 
 class GantiPasswordScreen extends StatelessWidget {
   const GantiPasswordScreen({super.key});
@@ -58,16 +60,11 @@ class _GantiPasswordScreenState extends State<_GantiPasswordScreenContent>
     if (!mounted || !sessionActive) return;
     setState(() => _isLoading = false);
 
-    if (!mounted || !sessionActive) return;
     if (result.isSuccess) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            result.isSuccess
-                ? 'Kata sandi berhasil diubah.'
-                : result.failure!.message,
-          ),
-          backgroundColor: Colors.green,
+          content: const Text('Kata sandi berhasil diubah.'),
+          backgroundColor: SamuderaColors.green,
         ),
       );
       Navigator.pop(
@@ -77,11 +74,10 @@ class _GantiPasswordScreenState extends State<_GantiPasswordScreenContent>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            result.isSuccess
-                ? 'Kata sandi berhasil diubah.'
-                : result.failure!.message,
+            result.failure!.fieldErrors['password']?.first ??
+                result.failure!.message,
           ),
-          backgroundColor: Colors.red,
+          backgroundColor: SamuderaColors.orange,
         ),
       );
     }
@@ -119,16 +115,19 @@ class _GantiPasswordScreenState extends State<_GantiPasswordScreenContent>
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.orange.withOpacity(0.1),
+                    color: SamuderaColors.orange.withAlpha(26),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.info_outline, color: Colors.orange),
+                      const Icon(
+                        Icons.info_outline,
+                        color: SamuderaColors.orange,
+                      ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          "Kata sandi baru harus memiliki panjang minimal 6 karakter demi keamanan akun Anda.",
+                          'Kata sandi baru minimal 15 karakter. Gunakan frasa sandi yang panjang dan unik.',
                           style: GoogleFonts.poppins(
                             fontSize: 12,
                             color: Colors.black87,
@@ -159,9 +158,7 @@ class _GantiPasswordScreenState extends State<_GantiPasswordScreenContent>
                   obscureText: _obscureNew,
                   onToggleVisibility: () =>
                       setState(() => _obscureNew = !_obscureNew),
-                  validator: (value) => value != null && value.length < 6
-                      ? 'Password minimal 6 karakter'
-                      : null,
+                   validator: (value) => mobilePasswordError(value ?? ''),
                   indramayuBlue: indramayuBlue,
                 ),
                 const SizedBox(height: 20),

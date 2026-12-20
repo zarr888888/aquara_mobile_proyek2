@@ -1,11 +1,13 @@
 import '../widgets/session_boundary.dart';
 import '../widgets/pasar_operation_state.dart';
 import '../widgets/pasar_optional_fields.dart';
+import '../widgets/pasar_location.dart';
 import '../models/pasar_item.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
 import '../services/api_service.dart';
 
 class EditJualanScreen extends StatelessWidget {
@@ -60,12 +62,12 @@ class _EditJualanScreenState extends State<_EditJualanScreenContent>
       _hargaController,
       _deskripsiController,
       _nomorWaController,
-      _lokasiController,
       _stokController,
     ]) {
       controller.clear();
     }
     _imageFile = null;
+    _point = null;
     _category = null;
     _saleType = null;
   }
@@ -76,7 +78,7 @@ class _EditJualanScreenState extends State<_EditJualanScreenContent>
   late TextEditingController _hargaController;
   late TextEditingController _deskripsiController;
   late TextEditingController _nomorWaController;
-  late TextEditingController _lokasiController;
+  LatLng? _point;
 
   File? _imageFile;
   final ImagePicker _picker = ImagePicker();
@@ -105,7 +107,7 @@ class _EditJualanScreenState extends State<_EditJualanScreenContent>
       text: widget.jualan['deskripsi'],
     );
     _nomorWaController = TextEditingController(text: widget.jualan['nomor_wa']);
-    _lokasiController = TextEditingController(text: widget.jualan['lokasi']);
+    _point = pasarItemPoint(widget.jualan);
   }
 
   @override
@@ -114,7 +116,6 @@ class _EditJualanScreenState extends State<_EditJualanScreenContent>
     _hargaController.dispose();
     _deskripsiController.dispose();
     _nomorWaController.dispose();
-    _lokasiController.dispose();
     _stokController.dispose();
     super.dispose();
   }
@@ -158,7 +159,8 @@ class _EditJualanScreenState extends State<_EditJualanScreenContent>
       harga: _hargaController.text,
       deskripsi: _deskripsiController.text,
       nomorWa: _nomorWaController.text,
-      lokasi: _lokasiController.text,
+      lokasi: widget.jualan['lokasi'],
+      point: _point,
       imageFile: _imageFile,
     );
 
@@ -246,7 +248,7 @@ class _EditJualanScreenState extends State<_EditJualanScreenContent>
                     TextFormField(
                       controller: _namaIkanController,
                       decoration: const InputDecoration(
-                        labelText: 'Nama Ikan',
+                        labelText: pasarNameLabel,
                         border: OutlineInputBorder(),
                       ),
                       validator: (value) => pasarTextError(value, 255),
@@ -276,13 +278,17 @@ class _EditJualanScreenState extends State<_EditJualanScreenContent>
                       }),
                     ),
                     const SizedBox(height: 15),
-                    TextFormField(
-                      controller: _lokasiController,
-                      decoration: const InputDecoration(
-                        labelText: 'Lokasi',
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) => pasarTextError(value, 255),
+                    PasarLocationField(
+                      point: _point,
+                      legacyLocation: widget.jualan['lokasi'],
+                      enabled: !pasarBlocked,
+                      error: [
+                        for (final key in ['lokasi', 'latitude', 'longitude'])
+                          ...?pasarErrors[key],
+                      ].firstOrNull,
+                      onChanged: (point) {
+                        if (pasarActive) setState(() => _point = point);
+                      },
                     ),
                     const SizedBox(height: 15),
                     TextFormField(

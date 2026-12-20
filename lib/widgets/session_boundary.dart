@@ -2,17 +2,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../services/session_service.dart';
-import '../screens/login_screen.dart';
+import '../screens/home_screen.dart';
+import 'visitor_access.dart';
 
 /// One coordinator per existing Navigator. No parallel router or token store.
 class SessionNavigation {
   static final _pending = Expando<bool>();
 
-  static void leave(BuildContext context) {
-    leaveNavigator(Navigator.of(context, rootNavigator: true));
+  static void leave(BuildContext context, {ApiService? api}) {
+    leaveNavigator(Navigator.of(context, rootNavigator: true), api: api);
   }
 
-  static void leaveNavigator(NavigatorState navigator) {
+  static void leaveNavigator(NavigatorState navigator, {ApiService? api}) {
     if (_pending[navigator] == true) return;
     _pending[navigator] = true;
     // Do not retain decoded account avatars/photos across credential changes.
@@ -21,7 +22,7 @@ class SessionNavigation {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!navigator.mounted) return;
       navigator.pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
+        MaterialPageRoute<void>(builder: (_) => HomeScreen(api: api)),
         (_) => false,
       );
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -64,14 +65,14 @@ class _SessionBoundaryState extends State<SessionBoundary> {
     _subscription = _session.changes.listen((revision) {
       if (!mounted || _closed) return;
       if (_owner != null && revision != _owner!.revision) {
-        if (!_owner!.isAuthenticated && !widget.private) {
+        if (!_owner!.isAuthenticated) {
           setState(() => _ready = false);
           _open();
           return;
         }
         _closed = true;
         setState(() => _ready = false);
-        SessionNavigation.leave(context);
+        _leave();
       } else if (_ready) {
         setState(() {});
       }
@@ -83,11 +84,17 @@ class _SessionBoundaryState extends State<SessionBoundary> {
     try {
       final owner = await _session.snapshot();
       if (!mounted || _closed) return;
+      if (!_session.matches(owner)) {
+        await _open();
+        return;
+      }
       _owner = owner;
       if (widget.private && !owner.isAuthenticated) {
-        _closed = true;
-        SessionNavigation.leave(context);
-        setState(() {});
+        setState(() => _ready = false);
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _guardDirectEntry(),
+        );
+        WidgetsBinding.instance.ensureVisualUpdate();
         return;
       }
       if (owner.isAuthenticated && _session.metadata.isEmpty) {
@@ -99,7 +106,10 @@ class _SessionBoundaryState extends State<SessionBoundary> {
         }
       }
       if (!mounted || _closed || owner.revision != _session.revision) return;
-      setState(() => _ready = true);
+      setState(() {
+        _error = null;
+        _ready = true;
+      });
     } catch (_) {
       if (mounted && !_closed) {
         setState(
@@ -108,6 +118,25 @@ class _SessionBoundaryState extends State<SessionBoundary> {
       }
     }
   }
+
+  Future<void> _guardDirectEntry() async {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final route = ModalRoute.of(context);
+    final allowed = await VisitorAccess.require(context, _api);
+    if (!mounted || route?.isCurrent != true) return;
+    if (allowed || _session.hasSession) {
+      await _open();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      _leave();
+    }
+  }
+
+  void _leave() => SessionNavigation.leaveNavigator(
+    Navigator.of(context, rootNavigator: true),
+    api: _api,
+  );
 
   @override
   void dispose() {
@@ -122,6 +151,9 @@ class _SessionBoundaryState extends State<SessionBoundary> {
         key: ValueKey(_owner!.revision),
         child: widget.builder(context),
       );
+    }
+    if (widget.private && _owner?.isAuthenticated == false) {
+      return const Scaffold();
     }
     return Scaffold(
       body: Center(

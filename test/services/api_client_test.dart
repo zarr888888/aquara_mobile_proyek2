@@ -35,6 +35,25 @@ void main() {
   });
   tearDown(() => session.dispose());
 
+  test('HTTP demo dibatasi ke base persis dan build opt-in', () {
+    const demo = 'http://127.0.0.1:18746/api';
+    const enabled =
+        bool.fromEnvironment('SAMUDERA_SOS_DEMO') &&
+        String.fromEnvironment('SAMUDERA_API_URL') == demo;
+    ApiClient create(String url) => ApiClient(baseUrl: Uri.parse(url));
+    expect(() => create(demo), enabled ? returnsNormally : throwsArgumentError);
+    for (final url in [
+      'http://localhost:18746/api',
+      'http://127.0.0.1:18747/api',
+      '$demo/other',
+      '$demo?q=1',
+      '$demo#fragment',
+      'http://user@127.0.0.1:18746/api',
+    ]) {
+      expect(() => create(url), throwsArgumentError);
+    }
+  });
+
   ApiClient client(Future<http.Response> Function(http.Request) handler) =>
       ApiClient(
         baseUrl: base,
@@ -76,6 +95,36 @@ void main() {
       (_) async => throw StateError('must not send'),
     ).get('user');
     expect(result.failure?.kind, ApiErrorKind.unauthenticated);
+  });
+
+  test('visitor reads and chat never send an existing bearer', () async {
+    final paths = <String>[];
+    final api = client((request) async {
+      paths.add(request.url.path);
+      expect(request.headers.containsKey('Authorization'), isFalse);
+      expect(request.followRedirects, isFalse);
+      return http.Response('{}', 200);
+    });
+
+    expect((await api.get('visitor/forum/1/comments')).isSuccess, isTrue);
+    expect((await api.post('visitor/asisten/chat')).isSuccess, isTrue);
+    expect(paths, [
+      '/api/visitor/forum/1/comments',
+      '/api/visitor/asisten/chat',
+    ]);
+  });
+
+  test('public access flag does not allow a Forum mutation', () async {
+    var sent = false;
+    final api = client((_) async {
+      sent = true;
+      return http.Response('{}', 200);
+    });
+
+    final result = await api.post('forum/1/update', access: ApiAccess.public);
+
+    expect(result.failure?.kind, ApiErrorKind.invalidRequest);
+    expect(sent, isFalse);
   });
 
   test('private 401 clears session even for non JSON response', () async {

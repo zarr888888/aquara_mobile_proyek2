@@ -1,8 +1,16 @@
+import 'dart:async';
+import 'dart:math';
+
+import '../services/usage_history_api.dart';
+import 'usage_history_screen.dart';
+import '../widgets/samudera_theme.dart';
 import '../widgets/reference_list_builder.dart';
 import '../services/api_result.dart';
 import '../services/session_service.dart';
 import '../widgets/session_boundary.dart';
+import '../widgets/visitor_access.dart';
 import 'package:flutter/material.dart';
+import '../models/business_calculation.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../services/api_service.dart';
@@ -26,7 +34,7 @@ class AnalysisScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SessionBoundary(
     api: api,
-    private: true,
+    private: false,
     builder: (_) => _AnalysisScreenContent(
       api: api,
       autoFishName: autoFishName,
@@ -61,6 +69,20 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
   late final ApiService _apiService = widget.api ?? ApiService();
   @override
   get stateSession => _apiService.session;
+  bool get _visitor => !stateSession.hasSession;
+  void _askLogin() => VisitorAccess.require(context, _apiService);
+
+  Widget _protectInput(Widget field) => !_visitor
+      ? field
+      : Semantics(
+          button: true,
+          onTap: _askLogin,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _askLogin,
+            child: ExcludeFocus(child: IgnorePointer(child: field)),
+          ),
+        );
   Future<ApiResult<List<dynamic>>> _loadReference(
     Future<ApiResult<List<dynamic>>> Function({
       required SessionSnapshot expectedSession,
@@ -109,6 +131,53 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
   String _statusKepadatan = "";
   Color _warnaStatusKepadatan = Colors.grey;
   bool _showResult = false;
+  Map<String, Object?>? _pendingHistory;
+  bool _savingHistory = false;
+  bool _historyFailed = false;
+  DateTime? _retryHistoryAt;
+  Timer? _historyCooldown;
+  DateTime? _lastCalculation;
+  List<Object>? _lastValues;
+
+  Future<void> _saveHistory() async {
+    final payload = _pendingHistory;
+    if (!sessionActive ||
+        payload == null ||
+        _savingHistory ||
+        _retryHistoryAt != null) {
+      return;
+    }
+    setState(() {
+      _savingHistory = true;
+      _historyFailed = false;
+    });
+    try {
+      final owner = await stateSession.snapshot();
+      if (!sessionActive || !stateSession.owns(owner)) return;
+      final result = await _apiService.saveBusinessHistory(owner, payload);
+      if (!sessionActive || !stateSession.owns(owner)) return;
+      setState(() {
+        if (result.isSuccess) {
+          _pendingHistory = null;
+        } else {
+          _historyFailed = true;
+          if (result.failure?.kind == ApiErrorKind.rateLimited) {
+            final wait =
+                result.failure?.retryAfter ?? const Duration(seconds: 15);
+            _retryHistoryAt = DateTime.now().add(wait);
+            _historyCooldown = Timer(
+              wait,
+              () => setState(() => _retryHistoryAt = null),
+            );
+          }
+        }
+      });
+    } catch (_) {
+      if (sessionActive) setState(() => _historyFailed = true);
+    } finally {
+      if (sessionActive) setState(() => _savingHistory = false);
+    }
+  }
 
   void _refreshFishList() {
     setState(() {
@@ -127,9 +196,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
       if (!mounted || !sessionActive) return;
       if (widget.autoFishName != null) {
         var ikanKetemu = dataSemuaIkan.firstWhere(
-          (ikan) => ikan['name'].toString().toLowerCase().contains(
-            widget.autoFishName!.toLowerCase(),
-          ),
+          (ikan) => ikan['name'] == widget.autoFishName,
           orElse: () => null,
         );
 
@@ -142,31 +209,27 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
     });
 
     if (widget.autoFishName != null) {
-      String namaIkan = widget.autoFishName!.toLowerCase();
-      String hargaBibitOtomatis = "0";
-
-      if (namaIkan.contains("lele")) {
-        hargaBibitOtomatis = "200";
-      } else if (namaIkan.contains("nila")) {
-        hargaBibitOtomatis = "500";
-      } else if (namaIkan.contains("mas")) {
-        hargaBibitOtomatis = "1000";
-      } else if (namaIkan.contains("gurame")) {
-        hargaBibitOtomatis = "2500";
-      } else if (namaIkan.contains("patin")) {
-        hargaBibitOtomatis = "800";
-      } else if (namaIkan.contains("mujair")) {
-        hargaBibitOtomatis = "400";
-      } else if (namaIkan.contains("bawal")) {
-        hargaBibitOtomatis = "300";
-      } else if (namaIkan.contains("sidat")) {
-        hargaBibitOtomatis = "10000";
-      } else {
-        hargaBibitOtomatis = "500";
-      }
-
-      _hargaBibitController.text = hargaBibitOtomatis;
+      _hargaBibitController.text = _defaultSeedPrice(widget.autoFishName!);
     }
+  }
+
+  String _defaultSeedPrice(String fishName) {
+    final name = fishName.toLowerCase();
+    // Preserve the first-match priority for names containing multiple terms.
+    const prices = {
+      'lele': '200',
+      'nila': '500',
+      'mas': '1000',
+      'gurame': '2500',
+      'patin': '800',
+      'mujair': '400',
+      'bawal': '300',
+      'sidat': '10000',
+    };
+    for (final entry in prices.entries) {
+      if (name.contains(entry.key)) return entry.value;
+    }
+    return '500';
   }
 
   String formatRupiah(double number) {
@@ -180,6 +243,9 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
 
   @override
   void dispose() {
+    _historyCooldown?.cancel();
+    _pendingHistory = null;
+    _lastValues = null;
     _selectedFish = null;
     _luasKolamController.dispose();
     _jumlahBibitController.dispose();
@@ -188,72 +254,163 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
     super.dispose();
   }
 
+  double _readInput(
+    String text,
+    String label, {
+    bool integer = false,
+    bool positive = false,
+  }) {
+    final value = text.trim();
+    if (value.isEmpty) throw FormatException('$label wajib diisi.');
+    final pattern = integer ? r'^[0-9]+$' : r'^[0-9]+(?:,[0-9]+)?$';
+    if (!RegExp(pattern).hasMatch(value)) {
+      throw FormatException(
+        integer
+            ? '$label harus bilangan bulat tanpa pemisah ribuan atau tanda negatif.'
+            : '$label: gunakan angka tanpa pemisah ribuan, koma untuk desimal, tanpa tanda negatif.',
+      );
+    }
+    final number = double.tryParse(value.replaceAll(',', '.'));
+    if (number == null || !number.isFinite) {
+      throw FormatException('$label terlalu besar. Kurangi nilainya.');
+    }
+    if (positive && number <= 0) {
+      throw FormatException('$label harus lebih dari nol.');
+    }
+    // The calculation uses doubles; larger counts cannot represent every integer.
+    if (integer && number > 9007199254740991) {
+      throw FormatException(
+        '$label terlalu besar untuk dihitung secara tepat.',
+      );
+    }
+    return number;
+  }
+
+  double _readParameter(
+    String key,
+    String label, {
+    bool positive = false,
+    double? maximum,
+  }) {
+    final number = double.tryParse(_selectedFish![key].toString());
+    if (number == null ||
+        !number.isFinite ||
+        number < 0 ||
+        (positive && number == 0) ||
+        (maximum != null && number > maximum)) {
+      throw FormatException(
+        'Parameter $label dari server tidak valid. '
+        'Pilih komoditas lain atau coba muat ulang data.',
+      );
+    }
+    return number;
+  }
+
   void _hitungAnalisa() {
-    if (_selectedFish == null ||
-        _jumlahBibitController.text.isEmpty ||
-        _luasKolamController.text.isEmpty) {
+    if (!sessionActive || _savingHistory || _pendingHistory != null) return;
+    if (_visitor) {
+      _askLogin();
+      return;
+    }
+    setState(() => _showResult = false);
+    if (_selectedFish == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Harap lengkapi semua data input!")),
+        const SnackBar(content: Text('Pilih komoditas terlebih dahulu.')),
       );
       return;
     }
 
     try {
-      double luasKolam = double.parse(
-        _luasKolamController.text.replaceAll('.', ''),
+      double luasKolam = _readInput(
+        _luasKolamController.text,
+        'Luas kolam',
+        positive: true,
       );
-      double jumlahBibit = double.parse(
-        _jumlahBibitController.text.replaceAll('.', ''),
+      double jumlahBibit = _readInput(
+        _jumlahBibitController.text,
+        'Jumlah bibit',
+        integer: true,
       );
-      double hargaBibitPerEkor = double.parse(
-        _hargaBibitController.text.replaceAll('.', ''),
+      double hargaBibitPerEkor = _readInput(
+        _hargaBibitController.text,
+        'Harga bibit',
       );
-      double biayaLainInput = double.parse(
-        _biayaLainController.text.replaceAll('.', ''),
-      );
-
-      double fcr = double.parse(_selectedFish!['fcr_ratio'].toString());
-      double sr = double.parse(_selectedFish!['survival_rate'].toString());
-      double hargaPakan = double.parse(
-        _selectedFish!['feed_price_per_kg'].toString(),
-      );
-      double hargaJual = double.parse(
-        _selectedFish!['market_price_per_kg'].toString(),
-      );
-      double maxPadat = double.parse(
-        _selectedFish!['standard_density_per_m2'].toString(),
+      double biayaLainInput = _readInput(
+        _biayaLainController.text,
+        'Biaya operasional',
       );
 
-      double kepadatanAktual = jumlahBibit / luasKolam;
+      double fcr = _readParameter('fcr_ratio', 'FCR');
+      double sr = _readParameter('survival_rate', 'SR (0–100%)', maximum: 100);
+      double hargaPakan = _readParameter('feed_price_per_kg', 'harga pakan');
+      double hargaJual = _readParameter('market_price_per_kg', 'harga jual');
+      double maxPadat = _readParameter(
+        'standard_density_per_m2',
+        'kepadatan',
+        positive: true,
+      );
+
+      const beratPerEkor = 0.1;
+      final (
+        density: kepadatanAktual,
+        harvestKg: totalPanenKg,
+        feedKg: totalPakanKg,
+        seedCost: totalBiayaBibit,
+        feedCost: totalBiayaPakan,
+        capital: modalTotal,
+        revenue: totalOmzet,
+        profit: totalUntung,
+      ) = calculateBusiness(
+        area: luasKolam,
+        seedCount: jumlahBibit,
+        seedPrice: hargaBibitPerEkor,
+        operatingCost: biayaLainInput,
+        fcr: fcr,
+        survivalPercent: sr,
+        feedPrice: hargaPakan,
+        salePrice: hargaJual,
+        weightPerFishKg: beratPerEkor,
+      );
       String status;
       Color warna;
 
       if (kepadatanAktual > maxPadat) {
         status =
             "BERISIKO TINGGI (Kepadatan ${kepadatanAktual.toStringAsFixed(0)} ekor/m²)";
-        warna = Colors.red;
+        warna = SamuderaColors.orange;
       } else if (kepadatanAktual > (maxPadat * 0.8)) {
         status =
             "CUKUP PADAT (Kepadatan ${kepadatanAktual.toStringAsFixed(0)} ekor/m²)";
-        warna = Colors.orange;
+        warna = SamuderaColors.orange;
       } else {
         status =
             "IDEAL (Kepadatan ${kepadatanAktual.toStringAsFixed(0)} ekor/m²)";
-        warna = Colors.green;
+        warna = SamuderaColors.green;
       }
 
-      double ikanHidup = jumlahBibit * (sr / 100);
-      double beratPerEkor = 0.1;
-      double totalPanenKg = ikanHidup * beratPerEkor;
-      double totalPakanKg = totalPanenKg * fcr;
-
-      double totalBiayaBibit = jumlahBibit * hargaBibitPerEkor;
-      double totalBiayaPakan = totalPakanKg * hargaPakan;
-      double modalTotal = totalBiayaBibit + totalBiayaPakan + biayaLainInput;
-
-      double totalOmzet = totalPanenKg * hargaJual;
-      double totalUntung = totalOmzet - modalTotal;
-
+      final now = DateTime.now();
+      final commodity = _selectedFish!['name'].toString();
+      final values = <Object>[
+        commodity,
+        luasKolam,
+        jumlahBibit,
+        hargaBibitPerEkor,
+        biayaLainInput,
+        fcr,
+        sr,
+        hargaPakan,
+        hargaJual,
+        maxPadat,
+      ];
+      final last = _lastValues;
+      final repeated =
+          last != null &&
+          _lastCalculation != null &&
+          now.difference(_lastCalculation!) < const Duration(seconds: 2) &&
+          List.generate(
+            values.length,
+            (i) => values[i] == last[i],
+          ).every((v) => v);
       setState(() {
         _estimasiPanenKg = totalPanenKg;
         _kebutuhanPakanKg = totalPakanKg;
@@ -267,10 +424,59 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
         _warnaStatusKepadatan = warna;
         _showResult = true;
       });
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Pastikan input angka valid!")),
-      );
+      if (!repeated) {
+        final random = Random.secure();
+        _lastValues = values;
+        _lastCalculation = now;
+        final timestamp = DateTime.fromMillisecondsSinceEpoch(
+          now.millisecondsSinceEpoch,
+          isUtc: true,
+        );
+        _pendingHistory = {
+          'request_id': List.generate(
+            16,
+            (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+          ).join(),
+          'calculated_at': timestamp.toIso8601String(),
+          'snapshot': {
+            'commodity': commodity,
+            'inputs': {
+              'area_m2': luasKolam,
+              'seed_count': jumlahBibit.toInt(),
+              'seed_price': hargaBibitPerEkor,
+              'operating_cost': biayaLainInput,
+            },
+            'assumptions': {
+              'fcr': fcr,
+              'survival_pct': sr,
+              'feed_price_per_kg': hargaPakan,
+              'sale_price_per_kg': hargaJual,
+              'standard_density': maxPadat,
+              'weight_per_fish_kg': beratPerEkor,
+            },
+            'results': {
+              'density': kepadatanAktual,
+              'density_status': status.startsWith('IDEAL')
+                  ? 'ideal'
+                  : status.startsWith('CUKUP')
+                  ? 'dense'
+                  : 'high_risk',
+              'harvest_kg': totalPanenKg,
+              'feed_kg': totalPakanKg,
+              'seed_cost': totalBiayaBibit,
+              'feed_cost': totalBiayaPakan,
+              'capital': modalTotal,
+              'revenue': totalOmzet,
+              'profit': totalUntung,
+            },
+          },
+        };
+        unawaited(_saveHistory());
+      }
+    } on FormatException catch (e) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -281,12 +487,28 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
       appBar: AppBar(
         title: Text(
           "Analisa Usaha",
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: GoogleFonts.poppins(
             fontWeight: FontWeight.bold,
             color: Colors.white,
           ),
         ),
         backgroundColor: const Color(0xFF009FE3),
+        actions: [
+          historyAction(() {
+            if (!sessionActive) return;
+            if (_visitor) return _askLogin();
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => UsageHistoryScreen(
+                  api: _apiService,
+                  kind: UsageHistory.business,
+                ),
+              ),
+            );
+          }),
+        ],
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
@@ -315,6 +537,11 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                         fontWeight: FontWeight.bold,
                       ),
                     ),
+                    const Text(
+                      'Tanpa pemisah ribuan (contoh: 1000). '
+                      'Gunakan koma untuk desimal (contoh: 12,5). '
+                      'Jumlah bibit harus bilangan bulat. Luas harus lebih dari nol; biaya boleh nol.',
+                    ),
                     const SizedBox(height: 15),
 
                     ReferenceListBuilder(
@@ -330,30 +557,32 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                         if (snapshot.data!.isEmpty) {
                           return const Text('Belum ada data ikan.');
                         }
-                        return DropdownButtonFormField<Map<String, dynamic>>(
-                          decoration: InputDecoration(
-                            labelText: "Pilih Komoditas",
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
+                        return _protectInput(
+                          DropdownButtonFormField<Map<String, dynamic>>(
+                            decoration: InputDecoration(
+                              labelText: "Pilih Komoditas",
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 15,
+                                vertical: 15,
+                              ),
                             ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 15,
-                              vertical: 15,
-                            ),
+                            initialValue: _selectedFish,
+                            items: snapshot.data!.map((fish) {
+                              return DropdownMenuItem<Map<String, dynamic>>(
+                                value: fish,
+                                child: Text(fish['name']),
+                              );
+                            }).toList(),
+                            onChanged: (value) {
+                              setState(() {
+                                _selectedFish = value;
+                                _showResult = false;
+                              });
+                            },
                           ),
-                          initialValue: _selectedFish,
-                          items: snapshot.data!.map((fish) {
-                            return DropdownMenuItem<Map<String, dynamic>>(
-                              value: fish,
-                              child: Text(fish['name']),
-                            );
-                          }).toList(),
-                          onChanged: (value) {
-                            setState(() {
-                              _selectedFish = value;
-                              _showResult = false;
-                            });
-                          },
                         );
                       },
                     ),
@@ -364,7 +593,12 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                         Expanded(
                           child: TextField(
                             controller: _luasKolamController,
-                            keyboardType: TextInputType.number,
+                            readOnly: _visitor,
+                            canRequestFocus: !_visitor,
+                            onTap: _visitor ? _askLogin : null,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
                             decoration: InputDecoration(
                               labelText: "Luas Kolam",
                               hintText: "m²",
@@ -379,6 +613,9 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                         Expanded(
                           child: TextField(
                             controller: _jumlahBibitController,
+                            readOnly: _visitor,
+                            canRequestFocus: !_visitor,
+                            onTap: _visitor ? _askLogin : null,
                             keyboardType: TextInputType.number,
                             decoration: InputDecoration(
                               labelText: "Jumlah Bibit",
@@ -396,7 +633,12 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
 
                     TextField(
                       controller: _hargaBibitController,
-                      keyboardType: TextInputType.number,
+                      readOnly: _visitor,
+                      canRequestFocus: !_visitor,
+                      onTap: _visitor ? _askLogin : null,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       decoration: InputDecoration(
                         labelText: "Harga Bibit per Ekor",
                         prefixText: "Rp ",
@@ -409,7 +651,12 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
 
                     TextField(
                       controller: _biayaLainController,
-                      keyboardType: TextInputType.number,
+                      readOnly: _visitor,
+                      canRequestFocus: !_visitor,
+                      onTap: _visitor ? _askLogin : null,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       decoration: InputDecoration(
                         labelText: "Biaya Operasional (Listrik/Obat)",
                         prefixText: "Rp ",
@@ -424,7 +671,9 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                       width: double.infinity,
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: _hitungAnalisa,
+                        onPressed: _savingHistory || _pendingHistory != null
+                            ? null
+                            : _hitungAnalisa,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF009FE3),
                           shape: RoundedRectangleBorder(
@@ -448,6 +697,32 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
 
             const SizedBox(height: 20),
 
+            if (_savingHistory) const Text('Menyimpan riwayat…'),
+            if (_historyFailed) ...[
+              Text(
+                _retryHistoryAt != null
+                    ? 'Riwayat belum tersimpan. Tunggu sebelum mencoba kembali.'
+                    : 'Riwayat belum tersimpan. Hasil perhitungan tetap tersedia.',
+              ),
+              Wrap(
+                children: [
+                  TextButton(
+                    onPressed: _retryHistoryAt != null ? null : _saveHistory,
+                    child: const Text('Coba simpan lagi'),
+                  ),
+                  TextButton(
+                    onPressed: _retryHistoryAt != null
+                        ? null
+                        : () => setState(() {
+                            _pendingHistory = null;
+                            _historyFailed = false;
+                          }),
+                    child: const Text('Lewati'),
+                  ),
+                ],
+              ),
+            ],
+
             if (_showResult) ...[
               Text(
                 "Hasil Analisa",
@@ -465,7 +740,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                   horizontal: 15,
                 ),
                 decoration: BoxDecoration(
-                  color: _warnaStatusKepadatan.withOpacity(0.1),
+                  color: _warnaStatusKepadatan.withAlpha(26),
                   border: Border.all(color: _warnaStatusKepadatan),
                   borderRadius: BorderRadius.circular(10),
                 ),
@@ -497,7 +772,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.green.withOpacity(0.3),
+                      color: SamuderaColors.green.withAlpha(77),
                       blurRadius: 10,
                       offset: const Offset(0, 5),
                     ),
@@ -545,7 +820,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                       "Total Modal",
                       formatRupiah(_totalModal),
                       Icons.account_balance_wallet,
-                      Colors.orange,
+                      SamuderaColors.orange,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -554,7 +829,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                       "Est. Omzet",
                       formatRupiah(_omzet),
                       Icons.store,
-                      Colors.blue,
+                      SamuderaColors.blue,
                     ),
                   ),
                 ],
@@ -567,7 +842,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                       "Biaya Pakan",
                       formatRupiah(_biayaPakan),
                       Icons.restaurant,
-                      Colors.redAccent,
+                      SamuderaColors.orange,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -576,7 +851,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
                       "Biaya Bibit",
                       formatRupiah(_biayaBibit),
                       Icons.spa,
-                      Colors.teal,
+                      SamuderaColors.blue,
                     ),
                   ),
                 ],
@@ -643,7 +918,7 @@ class _AnalysisScreenState extends State<_AnalysisScreenContent>
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.withOpacity(0.1)),
+        border: Border.all(color: Colors.grey.withAlpha(26)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

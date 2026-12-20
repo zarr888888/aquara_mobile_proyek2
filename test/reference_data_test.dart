@@ -7,7 +7,6 @@ import 'package:aquara_mobile/screens/info_dinas_screen.dart';
 import 'package:aquara_mobile/screens/berita_screen.dart';
 import 'package:aquara_mobile/screens/market_price_screen.dart';
 import 'package:aquara_mobile/screens/semua_komoditas_screen.dart';
-import 'package:aquara_mobile/screens/login_screen.dart';
 import 'package:aquara_mobile/services/api_client.dart';
 import 'package:aquara_mobile/services/api_result.dart';
 import 'package:aquara_mobile/services/api_service.dart';
@@ -219,30 +218,33 @@ void main() {
       expect(referenceImage({'image': '../secret'}), isNull);
     },
   );
-  test('guest and stale owner never issue request', () async {
+  test('guest uses public path; stale owner never issues request', () async {
     final owner = await session.snapshot();
     await session.invalidate(owner);
     expect(
       (await api.fetchPosts(expectedSession: owner)).failure!.kind,
       ApiErrorKind.staleSession,
     );
-    expect((await fetch('posts')).failure!.kind, ApiErrorKind.unauthenticated);
     expect(requests, isEmpty);
+    handler = (_) async => http.Response('{"success":true,"data":[]}', 200);
+    expect((await fetch('posts')).isSuccess, isTrue);
+    expect(requests.single.url.path, '/api/visitor/posts');
+    expect(requests.single.headers['Authorization'], isNull);
   });
-  test('RSS uses a separate fake transport with no SAMUDERA bearer', () async {
-    final external = <http.Request>[];
-    final items = await http.runWithClient(
-      () => api.fetchBeritaNasional(),
-      () => MockClient((r) async {
-        external.add(r);
-        return http.Response('{"status":"ok","items":[]}', 200);
-      }),
-    );
-    expect(items, isEmpty);
-    expect(external.single.url.host, 'api.rss2json.com');
-    expect(external.single.headers.containsKey('Authorization'), false);
-    expect(requests, isEmpty);
-  });
+  test(
+    'national news uses SAMUDERA without Bearer even when signed in',
+    () async {
+      handler = (_) async => http.Response(
+        '{"success":true,"data":[],"meta":{"last_synced_at":null,"is_stale":false}}',
+        200,
+      );
+      final result = await api.fetchBeritaNasional();
+      expect(result.isSuccess, true);
+      expect(result.data!.articles, isEmpty);
+      expect(requests.single.url.path, '/api/info/national-news');
+      expect(requests.single.headers.containsKey('Authorization'), false);
+    },
+  );
   test(
     '429 without header blocks repeated service calls with honest metadata',
     () async {
@@ -253,7 +255,7 @@ void main() {
     },
   );
   testWidgets(
-    'news nullable dates and script content render as data, RSS mocked',
+    'Info Diskanla nullable dates and script content render as data',
     (tester) async {
       await initialize();
       handler = (_) async => listing('posts', [
@@ -265,24 +267,16 @@ void main() {
           'image': null,
         },
       ]);
-      await http.runWithClient(
-        () async {
-          await tester.pumpWidget(MaterialApp(home: BeritaScreen(api: api)));
-          await tester.pumpAndSettle();
-          expect(find.text('Berita backend'), findsOneWidget);
-          expect(find.text('-'), findsOneWidget);
-          expect(tester.takeException(), isNull);
-          await tester.tap(find.text('Berita backend'));
-          await tester.pumpAndSettle();
-          expect(find.text('<script>doNotExecute()</script>'), findsOneWidget);
-          expect(tester.takeException(), isNull);
-          await tester.pumpWidget(const SizedBox());
-        },
-        () => MockClient((r) async {
-          expect(r.headers.containsKey('Authorization'), false);
-          return http.Response('{"status":"ok","items":[]}', 200);
-        }),
-      );
+      await tester.pumpWidget(MaterialApp(home: BeritaScreen(api: api)));
+      await tester.pumpAndSettle();
+      expect(find.text('Berita backend'), findsOneWidget);
+      expect(find.text('-'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Berita backend'));
+      await tester.pumpAndSettle();
+      expect(find.text('<script>doNotExecute()</script>'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
     },
   );
   testWidgets('pending A widget disposed, B remains unchanged after A 401', (
@@ -290,9 +284,7 @@ void main() {
   ) async {
     await initialize();
     final pending = Completer<http.Response>();
-    handler = (r) async => r.url.path.endsWith('fish-types')
-        ? pending.future
-        : listing('stocks', []);
+    handler = (_) => pending.future;
     await tester.pumpWidget(MaterialApp(home: CatalogScreen(api: api)));
     await tester.pump();
     await tester.pump();
@@ -310,33 +302,106 @@ void main() {
     expect(find.text('Belum ada data jenis ikan.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('catalog nullable fish image does not request placeholder host', (
-    tester,
-  ) async {
-    await initialize();
-    handler = (r) async => listing(
-      r.url.pathSegments.last,
-      r.url.path.endsWith('fish-types')
-          ? [fish()]
-          : [
-              {
-                'id': 1,
-                'amount_kg': '500.25',
-                'pengepul_name': 'Bahari',
-                'fish_type': {'id': 1, 'name': 'Lele', 'image': null},
-              },
-            ],
-    );
-    await tester.pumpWidget(MaterialApp(home: CatalogScreen(api: api)));
-    await tester.pumpAndSettle();
-    expect(find.text('Lele'), findsOneWidget);
-    expect(find.byType(Image), findsNothing);
-    await tester.tap(find.text('Bursa Stok'));
-    await tester.pumpAndSettle();
-    expect(find.text(' 500.25 Kg'), findsOneWidget);
-    expect(find.byType(Image), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'catalog opens the fish list directly and keeps both detail taps',
+    (tester) async {
+      await initialize();
+      handler = (_) async => listing('fish-types', [
+        fish(),
+        {...fish(), 'id': 2, 'name': 'Bandeng', 'harvest_duration_days': 60},
+      ]);
+      await tester.pumpWidget(MaterialApp(home: CatalogScreen(api: api)));
+      await tester.pumpAndSettle();
+      expect(find.text('Katalog Ikan'), findsOneWidget);
+      expect(find.byType(TabBar), findsNothing);
+      expect(find.byType(TabBarView), findsNothing);
+      expect(find.text('Ensiklopedia'), findsNothing);
+      expect(find.text('Bursa Stok'), findsNothing);
+      expect(find.text('WA Admin'), findsNothing);
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('Lihat Detail'), findsNWidgets(2));
+      expect(
+        tester.widget<Text>(find.text('Bandeng')).style?.color,
+        Colors.white,
+      );
+      final panel = find.ancestor(
+        of: find.text('Bandeng'),
+        matching: find.byType(Ink),
+      );
+      expect(
+        (tester.widget<Ink>(panel).decoration as BoxDecoration).color,
+        tester.widget<AppBar>(find.byType(AppBar)).backgroundColor,
+      );
+
+      await tester.tap(find.byIcon(Icons.image_not_supported_outlined).last);
+      await tester.pumpAndSettle();
+      final sheet = find.byType(BottomSheet);
+      for (final label in [
+        'Bandeng',
+        'Masa Panen',
+        '60 Hari',
+        'FCR (Rasio Pakan)',
+        '1.20',
+        'Survival Rate (SR)',
+        '90.00%',
+        'Kepadatan Max',
+        '100 ekor/m²',
+        'Harga Jual Pasar',
+        'Rp 25.000',
+      ]) {
+        expect(
+          find.descendant(of: sheet, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+      Navigator.of(tester.element(sheet)).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Lihat Detail').first);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sheet, matching: find.text('Lele')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheet, matching: find.text('90 Hari')),
+        findsOneWidget,
+      );
+      expect(requests.map((r) => r.url.path), ['/api/fish-types']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  for (final brightness in Brightness.values) {
+    testWidgets('catalog long name and action fit at 320px 2x $brightness', (
+      tester,
+    ) async {
+      await initialize();
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const name = 'Lele Sangkuriang Unggulan Indramayu';
+      handler = (_) async => listing('fish-types', [
+        {...fish(), 'name': name},
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: brightness),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: CatalogScreen(api: api),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(name).hitTestable(), findsOneWidget);
+      expect(find.text('Lihat Detail').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
   for (final withHeader in [true, false]) {
     testWidgets('429 wait, manual retry and double tap header=$withHeader', (
       tester,
@@ -389,9 +454,7 @@ void main() {
     tester,
   ) async {
     await initialize();
-    handler = (r) async => r.url.path.endsWith('stocks')
-        ? listing('stocks', [])
-        : http.Response('{}', 403);
+    handler = (_) async => http.Response('{}', 403);
     await tester.pumpWidget(MaterialApp(home: CatalogScreen(api: api)));
     await tester.pumpAndSettle();
     expect(find.text('Akses atau data tidak tersedia.'), findsOneWidget);
@@ -401,6 +464,10 @@ void main() {
     await tester.tap(find.text('Coba lagi'));
     await tester.pumpAndSettle();
     expect(find.text('Belum ada data jenis ikan.'), findsOneWidget);
+    expect(requests.map((r) => r.url.path), [
+      '/api/fish-types',
+      '/api/fish-types',
+    ]);
   });
   testWidgets('calculator retains numeric string data and auto selection', (
     tester,
@@ -425,8 +492,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: InfoDinasScreen(api: api)));
     await tester.pumpAndSettle();
     expect(find.text('Akses Cepat Website'), findsOneWidget);
-    expect(find.text('Silakan login terlebih dahulu.'), findsOneWidget);
-    expect(requests, isEmpty);
+    expect(requests.single.url.path, '/api/visitor/posts');
+    expect(requests.single.headers['Authorization'], isNull);
   });
   testWidgets('private 401 removes catalog via existing boundary', (
     tester,
@@ -436,8 +503,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: CatalogScreen(api: api)));
     await tester.pumpAndSettle();
     expect(session.hasSession, false);
-    expect(find.byType(LoginScreen), findsOneWidget);
-    expect(find.text('Katalog Ikan'), findsNothing);
+    expect(find.text('Hallo, Pengunjung'), findsOneWidget);
+    expect(find.byType(CatalogScreen, skipOffstage: false), findsNothing);
   });
   testWidgets(
     'price and commodities callers retain parsed values with null images',
